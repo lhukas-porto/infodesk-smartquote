@@ -1372,6 +1372,41 @@ export const App: React.FC = () => {
 
   useEffect(() => { saveActiveTab(activeTab); }, [activeTab]);
 
+  // Integração ERP -> SmartQuote: pré-preenche nova cotação ao receber parâmetros via URL
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') !== 'new_quote') return;
+
+    const companyParam = (params.get('company') || '').trim();
+    const contactParam = (params.get('contact') || '').trim();
+    const emailParam = (params.get('email') || '').trim().toLowerCase();
+    const phoneParam = (params.get('phone') || '').trim();
+    const cityParam = (params.get('city') || '').trim();
+
+    if (companyParam) {
+      const blank = createCleanBlankQuote();
+      const formattedCompany = formatCompanyPrefix(companyParam);
+      const prefilledQuote: Quote = {
+        ...blank,
+        code: generateQuoteCode(formattedCompany, new Date(), quotesRef.current),
+        clientCompany: formattedCompany,
+        contactPerson: contactParam ? formatContactPerson(contactParam) : '',
+        clientEmail: emailParam,
+        clientPhone: phoneParam,
+        city: cityParam || blank.city,
+        deliveryLocation: cityParam || blank.deliveryLocation,
+        shippingTerms: cityParam ? `Frete incluso p/ ${cityParam}.` : blank.shippingTerms,
+      };
+      setEditingHistoricalQuoteId(null);
+      editingHistoricalQuoteIdRef.current = null;
+      setCurrentQuote(prefilledQuote);
+      saveCurrentDraftQuote(prefilledQuote);
+      setActiveTabState('builder');
+      saveActiveTab('builder');
+    }
+  }, [createCleanBlankQuote]);
+
   // Sincroniza o histórico do navegador (permite que o botão Voltar/Avançar retorne para a tela anterior da aplicação)
   useEffect(() => {
     // 1. Inicializa o estado atual no histórico com a hash correspondente
