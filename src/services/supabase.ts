@@ -263,7 +263,6 @@ export async function fetchQuotesFromSupabase(
         ncm: row.ncm || '',
         imageUrl: (() => {
           const rawImg = row.image_url || '';
-          if (rawImg && rawImg.startsWith('data:') && rawImg.length > 350000) return '';
           const finalImg = rawImg || findProductImageInCache(row.name, row.part_number) || '';
           if (finalImg) {
             saveProductImageToCache({ name: row.name, partNumber: row.part_number }, finalImg, true);
@@ -694,6 +693,13 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       updated_at: new Date().toISOString()
     };
 
+    // 0. Trava de Segurança de Mídia: converte fotos Base64 coladas em URLs públicas permanentes do Supabase Storage
+    const persistedImageUrls = await Promise.all(
+      (quote.items || []).map((item, idx) =>
+        ensurePersistedImageUrl(item.imageUrl, item.partNumber || item.name || `item-${idx + 1}`)
+      )
+    );
+
     // 1. Sanitizar previamente os productIds verificando se eles realmente existem na tabela products do Supabase.
     // Isso evita o erro 23503 (violação da foreign key quote_items_product_id_fkey) quando um item possui um UUID local ou de produto não persistido no banco.
     const rawCandidateProductIds = (quote.items || [])
@@ -727,7 +733,7 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       raw_search_query: item.rawSearchQuery || item.name || '',
       part_number: item.partNumber || null,
       ncm: item.ncm || null,
-      image_url: item.imageUrl || null,
+      image_url: persistedImageUrls[idx] || item.imageUrl || null,
       show_image: Boolean(item.showImage),
       quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
       unit: item.unit || 'Un.',
@@ -1070,6 +1076,8 @@ export async function syncProductToSupabase(product: Product): Promise<void> {
     sku = `INF-${safeNameHash || 'AUTO'}-${uniqueSuffix}`;
   }
 
+  const persistedImg = await ensurePersistedImageUrl(product.imageUrl, rawPn || rawSku || cleanName);
+
   const payload = {
     sku,
     part_number: rawPn || null,
@@ -1081,7 +1089,7 @@ export async function syncProductToSupabase(product: Product): Promise<void> {
     unit: product.unit || 'Un.',
     supplier: product.supplier || null,
     stock: product.stock ?? 0,
-    image_url: product.imageUrl || null,
+    image_url: persistedImg || product.imageUrl || null,
     source_url: product.sourceUrl || null,
     updated_at: new Date().toISOString()
   };
@@ -1208,9 +1216,12 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
     const validProducts = Array.from(seenMap.values());
     if (validProducts.length === 0) return;
 
-    // Otimização de Log Ingestion e Performance: Upsert em lotes de 50 (1 chamada HTTP por lote em vez de centenas!)
+    // Otimização de Log Ingestion e Performance: Garante persistência de fotos no Storage e faz Upsert em lotes de 50
+    const persistedImages = await Promise.all(
+      validProducts.map(p => ensurePersistedImageUrl(p.imageUrl, p.partNumber || p.sku || p.name))
+    );
     const nowIso = new Date().toISOString();
-    const payloads = validProducts.map(p => ({
+    const payloads = validProducts.map((p, idx) => ({
       sku: p.sku,
       part_number: (p.partNumber || '').trim() || null,
       ncm: p.ncm || null,
@@ -1221,7 +1232,7 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
       unit: p.unit || 'Un.',
       supplier: p.supplier || null,
       stock: p.stock ?? 0,
-      image_url: p.imageUrl || null,
+      image_url: persistedImages[idx] || p.imageUrl || null,
       source_url: p.sourceUrl || null,
       updated_at: nowIso
     }));
@@ -2104,6 +2115,22 @@ export function onCorporateAuthStateChange(callback: (session: any) => void) {
  * Faz upload de imagem Base64 para o Supabase Storage (bucket 'product-images')
  * Retorna a URL pública HTTP leve, poupando megabytes de fotos pesadas no localStorage!
  */
+/**
+ * Garante que imagens Base64 (prints colados) sejam enviadas ao Supabase Storage antes de gravar no banco,
+ * convertendo-as em URLs públicas permanentes (https://...) e evitando perda por truncamento.
+ */
+export async function ensurePersistedImageUrl(
+  imageUrl?: string | null,
+  fileNameHint?: string
+): Promise<string> {
+  const clean = (imageUrl || '').trim();
+  if (!clean) return '';
+  if (!clean.startsWith('data:image/')) return clean;
+
+  const publicUrl = await uploadBase64ImageToSupabaseStorage(clean, fileNameHint);
+  return publicUrl || clean;
+}
+
 export async function uploadBase64ImageToSupabaseStorage(
   base64DataUrl: string, 
   fileNameHint?: string

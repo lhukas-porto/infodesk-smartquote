@@ -1032,10 +1032,13 @@ export const saveProducts = (products: Product[]): void => {
       try {
         localStorage.setItem(PRODUCTS_KEY, JSON.stringify(lightweight));
       } catch (err3) {
-        console.warn('[Storage] Tentando salvar apenas os 100 produtos mais recentes...', err3);
-        const minimal = lightweight.slice(0, 100);
+        console.warn('[Storage] Removendo todas as strings base64 residuais do cache local de produtos para preservar 100% dos itens cadastrados...', err3);
+        const allProductsCompact = lightweight.map(p => ({
+          ...p,
+          imageUrl: (p.imageUrl && p.imageUrl.startsWith('data:')) ? '' : p.imageUrl
+        }));
         try {
-          localStorage.setItem(PRODUCTS_KEY, JSON.stringify(minimal));
+          localStorage.setItem(PRODUCTS_KEY, JSON.stringify(allProductsCompact));
         } catch (errFinal) {
           console.error('[Storage] Falha ao persistir produtos no localStorage. Dados preservados em memória/Supabase:', errFinal);
         }

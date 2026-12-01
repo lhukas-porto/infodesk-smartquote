@@ -134,7 +134,8 @@ import {
   extractStoreNameFromUrl,
   isSameQuote,
   isBrasiliaDelivery,
-  shouldDisplayShippingInProposal
+  shouldDisplayShippingInProposal,
+  normalizeToOfficialCategory
 } from './utils/aiEmailParser';
 import {
   learnSuppliersFromProducts,
@@ -177,6 +178,7 @@ import {
   deletePaymentMethodFromSupabase,
   deleteProductFromSupabase,
   clearAllProductDescriptionsInSupabase,
+  ensurePersistedImageUrl,
   getCorporateSession,
   signOutCorporateUser,
   onCorporateAuthStateChange
@@ -1304,6 +1306,9 @@ export const App: React.FC = () => {
   const quotesRef = useRef(quotes);
   quotesRef.current = quotes;
 
+  const productsRef = useRef(products);
+  productsRef.current = products;
+
   const isInitialStorageMountRef = useRef(true);
 
   useEffect(() => {
@@ -2071,6 +2076,136 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  /**
+   * Trava de Segurança de Catálogo & Mídia:
+   * Garante que TODOS os produtos de um orçamento salvo/enviado fiquem permanentemente
+   * cadastrados e atualizados no catálogo (com foto no Storage, preço de custo e link de compra).
+   */
+  const ensureQuoteItemsRegisteredInCatalog = useCallback(async (items: QuoteItem[]): Promise<QuoteItem[]> => {
+    if (!Array.isArray(items) || items.length === 0) return items;
+
+    const nowIso = new Date().toISOString();
+    const persistedImages = await Promise.all(
+      items.map((it, idx) =>
+        ensurePersistedImageUrl(it.imageUrl, it.partNumber || it.name || `quote-item-${idx + 1}`)
+      )
+    );
+
+    const currentCatalog = [...(productsRef.current || [])];
+    const touchedProducts: Product[] = [];
+    let catalogChanged = false;
+
+    const updatedItems: QuoteItem[] = items.map((item, idx) => {
+      const cleanName = (item.name || '').trim();
+      if (cleanName.length < 2) return item;
+
+      const finalImg = persistedImages[idx] || (item.imageUrl || '').trim();
+      const cleanSourceUrl = (item.sourceUrl || '').trim();
+      const cleanSupplier = (item.supplier || '').trim();
+      const cleanPn = (item.partNumber || '').trim();
+      const cleanCost = Number(item.costPrice) || 0;
+
+      if (finalImg) {
+        saveProductImageToCache(
+          { name: cleanName, partNumber: cleanPn },
+          finalImg,
+          false
+        );
+      }
+
+      const normName = normalizeSearchText(cleanName);
+      const normPn = cleanPn.toLowerCase();
+
+      const existingIdx = currentCatalog.findIndex(p => {
+        if (item.productId && p.id === item.productId) return true;
+        if (normPn && normPn.length >= 3 && (p.partNumber || '').trim().toLowerCase() === normPn) return true;
+        if (normName && normName.length >= 3 && normalizeSearchText(p.name) === normName) return true;
+        return false;
+      });
+
+      let linkedProductId = item.productId;
+
+      if (existingIdx >= 0) {
+        const existing = currentCatalog[existingIdx];
+        linkedProductId = existing.id;
+
+        const nextImg = finalImg || existing.imageUrl || '';
+        const nextSource = cleanSourceUrl || existing.sourceUrl || '';
+        const nextSupplier = cleanSupplier || existing.supplier || '';
+        const nextCost = cleanCost > 0 ? cleanCost : (Number(existing.costPrice) || 0);
+        const nextNcm = (item.ncm || '').trim() || existing.ncm || '';
+        const nextPn = cleanPn || existing.partNumber || '';
+
+        const hasMeaningfulChange =
+          (finalImg && finalImg !== existing.imageUrl) ||
+          (cleanSourceUrl && cleanSourceUrl !== existing.sourceUrl) ||
+          (cleanSupplier && cleanSupplier !== existing.supplier) ||
+          (cleanCost > 0 && cleanCost !== Number(existing.costPrice || 0)) ||
+          (nextNcm && nextNcm !== existing.ncm) ||
+          (nextPn && nextPn !== existing.partNumber);
+
+        if (hasMeaningfulChange) {
+          const updatedProd: Product = {
+            ...existing,
+            partNumber: nextPn,
+            ncm: nextNcm,
+            costPrice: nextCost,
+            supplier: nextSupplier,
+            sourceUrl: nextSource,
+            imageUrl: nextImg,
+            lastUpdated: nowIso
+          };
+          currentCatalog[existingIdx] = updatedProd;
+          touchedProducts.push(updatedProd);
+          catalogChanged = true;
+        }
+      } else {
+        const safeHash = cleanName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase() || 'PROD';
+        const newProdId = `prod-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
+        const newProd: Product = {
+          id: newProdId,
+          sku: cleanPn || `INF-${safeHash}-${newProdId.slice(-4)}`,
+          partNumber: cleanPn,
+          ncm: (item.ncm || '').trim(),
+          name: cleanName,
+          description: '',
+          category: normalizeToOfficialCategory((item as any).category || 'Informática, Hardware & Periféricos'),
+          costPrice: cleanCost,
+          unit: item.unit || 'Un.',
+          supplier: cleanSupplier,
+          sourceUrl: cleanSourceUrl,
+          imageUrl: finalImg,
+          stock: 0,
+          lastUpdated: nowIso
+        };
+        unrecordDeletedProduct(newProd);
+        currentCatalog.unshift(newProd);
+        touchedProducts.push(newProd);
+        linkedProductId = newProdId;
+        catalogChanged = true;
+      }
+
+      return {
+        ...item,
+        productId: linkedProductId,
+        imageUrl: finalImg || item.imageUrl
+      };
+    });
+
+    if (catalogChanged) {
+      const dedupedCatalog = deduplicateProductsList(currentCatalog);
+      setProducts(dedupedCatalog);
+      saveProducts(dedupedCatalog);
+      if (touchedProducts.length > 0) {
+        syncBatchProductsToSupabase(touchedProducts).catch(err => {
+          console.warn('[Catálogo Auto-Sync] Aviso ao sincronizar itens da proposta no Supabase:', err);
+        });
+      }
+    }
+
+    return updatedItems;
+  }, []);
+
   const handleSaveQuote = async (customQuote?: Quote) => {
     const baseQuote = customQuote || currentQuote;
     if (!baseQuote.clientCompany || !baseQuote.clientCompany.trim()) {
@@ -2139,45 +2274,15 @@ export const App: React.FC = () => {
       quoteToSave.code = generateQuoteCode(quoteToSave.clientCompany, new Date(), quotes);
     }
 
-    // Salva backup de itens imediatamente
+    // Trava de segurança: garante fotos persistentes no Storage e todos os itens cadastrados/atualizados no catálogo + backup imediato
     if (quoteToSave.items && quoteToSave.items.length > 0) {
+      quoteToSave.items = await ensureQuoteItemsRegisteredInCatalog(quoteToSave.items);
       if (quoteToSave.code) saveQuoteItemsBackup(quoteToSave.code, quoteToSave.items);
       if (quoteToSave.id) saveQuoteItemsBackup(quoteToSave.id, quoteToSave.items);
     }
 
     saveCurrentDraftQuote(quoteToSave);
     setCurrentQuote(quoteToSave);
-
-    // Sincroniza fotos dos itens salvos para os produtos correspondentes no catálogo geral
-    if (quoteToSave.items && quoteToSave.items.length > 0) {
-      setProducts(prevProducts => {
-        let hasProdChanges = false;
-        const updatedProds = prevProducts.map(p => {
-          if (p.imageUrl && p.imageUrl.trim()) return p;
-          const cleanPn = (p.partNumber || '').trim().toLowerCase();
-          const cleanName = (p.name || '').trim().toLowerCase();
-          const matchItem = quoteToSave.items.find(it => 
-            it.imageUrl && it.imageUrl.trim() && (
-              (it.productId && it.productId === p.id) ||
-              (cleanPn && it.partNumber && it.partNumber.trim().toLowerCase() === cleanPn) ||
-              (cleanName && it.name && it.name.trim().toLowerCase() === cleanName)
-            )
-          );
-          if (matchItem && matchItem.imageUrl) {
-            hasProdChanges = true;
-            const updatedProd = { ...p, imageUrl: matchItem.imageUrl.trim(), lastUpdated: new Date().toISOString() };
-            syncProductToSupabase(updatedProd).catch(() => {});
-            return updatedProd;
-          }
-          return p;
-        });
-        if (hasProdChanges) {
-          saveProducts(updatedProds);
-          return updatedProds;
-        }
-        return prevProducts;
-      });
-    }
 
     setQuotes(prev => {
       // Atualiza a proposta correspondente no array local (por ID ou código)
@@ -2258,8 +2363,9 @@ export const App: React.FC = () => {
       items: clonedItems
     };
 
-    // 5. Salva backups imediatos
+    // 5. Trava de segurança no catálogo + backups imediatos
     if (newQuote.items && newQuote.items.length > 0) {
+      newQuote.items = await ensureQuoteItemsRegisteredInCatalog(newQuote.items);
       saveQuoteItemsBackup(newQuote.code, newQuote.items);
       saveQuoteItemsBackup(newQuote.id, newQuote.items);
     }
@@ -2619,6 +2725,7 @@ export const App: React.FC = () => {
     }
 
     if (quoteToSave.items && quoteToSave.items.length > 0) {
+      quoteToSave.items = await ensureQuoteItemsRegisteredInCatalog(quoteToSave.items);
       if (quoteToSave.code) saveQuoteItemsBackup(quoteToSave.code, quoteToSave.items);
       if (quoteToSave.id) saveQuoteItemsBackup(quoteToSave.id, quoteToSave.items);
     }
