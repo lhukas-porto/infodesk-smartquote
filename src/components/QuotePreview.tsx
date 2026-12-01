@@ -133,7 +133,7 @@ export const QuotePreview: React.FC<QuotePreviewProps> = ({
       (quote.contactPerson ? `${formatContactPerson(quote.contactPerson)}\n` : '') +
       `E-mail: ${quote.clientEmail}\n\n` +
       `${getResolvedOpeningText(quote.openingText, settings.defaultOpeningText)}\n\n` +
-      quote.items.map(i => `${i.itemNumber}. ${i.name} | Qtd: ${i.quantity} ${i.unit} | Unit: R$ ${i.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Total: R$ ${i.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join('\n') +
+      quote.items.filter(i => !i.isOptional).map(i => `${i.itemNumber}. ${i.name} | Qtd: ${i.quantity} ${i.unit} | Unit: R$ ${Number(i.unitPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Total: R$ ${Number(i.totalPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join('\n') +
       `\n\nTotal Geral: R$ ${quote.totalAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n\n` +
       `Condições Gerais:\n` +
       `- Validade: ${formatProposalValidityText(quote.validityDays)}\n` +
@@ -409,10 +409,10 @@ export const QuotePreview: React.FC<QuotePreviewProps> = ({
                         {item.unit || 'Un.'}
                       </td>
                       <td className="p-1.5 text-center whitespace-nowrap align-middle" style={{ fontSize: '10pt', border: '0.5pt solid #000000', verticalAlign: 'middle' }}>
-                        R$ {item.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        R$ {Number(item.unitPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                       <td className="p-1.5 text-center whitespace-nowrap align-middle" style={{ fontSize: '10pt', border: '0.5pt solid #000000', verticalAlign: 'middle' }}>
-                        R$ {item.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        R$ {Number(item.totalPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                     </tr>
                   );
@@ -464,10 +464,10 @@ export const QuotePreview: React.FC<QuotePreviewProps> = ({
                             {item.unit || 'Un.'}
                           </td>
                           <td className="p-1 text-center whitespace-nowrap align-middle" style={{ fontSize: '8.5pt', border: '0.5pt solid #000000' }}>
-                            R$ {item.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            R$ {Number(item.unitPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           <td className="p-1 text-center whitespace-nowrap align-middle" style={{ fontSize: '8.5pt', border: '0.5pt solid #000000' }}>
-                            R$ {item.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            R$ {Number(item.totalPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                         </tr>
                       ))}

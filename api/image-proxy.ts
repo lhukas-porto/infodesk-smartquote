@@ -175,13 +175,25 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  // Headers de CORS permissivos para carregar imagens com segurança em canvas
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // CORS restrito aos domínios oficiais da Infodesk e desenvolvimento local
+  const origin = (req.headers?.origin as string) || '';
+  const isAllowedOrigin = 
+    !origin ||
+    origin.startsWith('http://localhost:') ||
+    origin.startsWith('http://127.0.0.1:') ||
+    origin === 'https://infodesk-smartquote.vercel.app' ||
+    (/^https:\/\/infodesk-smartquote[a-z0-9-]*\.vercel\.app$/.test(origin));
+
+  res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin ? (origin || '*') : 'null');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
+  }
+
+  if (!isAllowedOrigin && origin) {
+    return res.status(403).json({ success: false, error: 'Acesso negado: origem não autorizada.' });
   }
 
   if (req.method !== 'GET') {

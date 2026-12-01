@@ -333,7 +333,14 @@ function detectAndMapAdvancedMatrix(
     const cleanQty = parseFloat(rawQty.replace(/\./g, '').replace(',', '.')) || 1;
 
     const rawCost = colCost !== -1 && row[colCost] ? row[colCost].trim() : '0';
-    const cleanCost = parseFloat(rawCost.replace(/[^0-9,.-]/g, '').replace(/\./g, '').replace(',', '.')) || 0;
+    const cleanedNumStr = rawCost.replace(/[^0-9,.-]/g, '');
+    let normalizedNumStr = cleanedNumStr;
+    if (cleanedNumStr.includes(',')) {
+      normalizedNumStr = cleanedNumStr.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(cleanedNumStr)) {
+      normalizedNumStr = cleanedNumStr.replace(/\./g, '');
+    }
+    const cleanCost = parseFloat(normalizedNumStr) || 0;
 
     const rawUnit = colUnit !== -1 && row[colUnit] ? row[colUnit].trim().toUpperCase() : 'UN';
     const rawNcm = colNcm !== -1 && row[colNcm] ? row[colNcm].replace(/[^0-9]/g, '') : '';
@@ -669,6 +676,8 @@ export const UniversalListImportModal: React.FC<UniversalListImportModalProps> =
         name: row.name,
         description: row.description || row.name,
         partNumber: row.partNumber || undefined,
+        ncm: row.ncm || undefined,
+        supplier: row.supplier || undefined,
         quantity: row.quantity,
         unit: row.unit || 'UN',
         costPrice: cost,
@@ -705,6 +714,8 @@ export const UniversalListImportModal: React.FC<UniversalListImportModalProps> =
         name: row.name,
         description: row.description || row.name,
         partNumber: row.partNumber || undefined,
+        ncm: row.ncm || undefined,
+        supplier: row.supplier || undefined,
         quantity: row.quantity,
         unit: row.unit || 'UN',
         costPrice: cost,

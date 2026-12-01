@@ -8,7 +8,7 @@ interface LoginViewProps {
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('lucas@infodesk.net.br');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
@@ -40,6 +40,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         const userEmail = data.user?.email || cleanEmail;
         onLoginSuccess(userEmail);
       } else if (mode === 'signup') {
+        if (!cleanEmail.toLowerCase().endsWith('@infodesk.net.br')) {
+          throw new Error('O cadastro é restrito a e-mails corporativos (@infodesk.net.br).');
+        }
         if (password.length < 6) {
           throw new Error('A senha deve ter no mínimo 6 caracteres.');
         }

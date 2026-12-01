@@ -124,7 +124,6 @@ export default async function handler(req: any, res: any) {
 
     const apiKey = 
       process.env.GEMINI_API_KEY || 
-      process.env.VITE_GEMINI_API_KEY || 
       (isValidClientKey ? rawClientKey : '');
 
     if (!apiKey) {
@@ -169,7 +168,15 @@ export default async function handler(req: any, res: any) {
           continue;
         }
 
-        data = await geminiRes.json();
+        const rawText = await geminiRes.text();
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          return res.status(geminiRes.status >= 400 ? geminiRes.status : 502).json({
+            success: false,
+            error: 'Resposta inválida recebida do servidor Gemini.'
+          });
+        }
         return res.status(geminiRes.status).json(data);
       } catch (err: any) {
         clearTimeout(timeout);

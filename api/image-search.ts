@@ -252,10 +252,11 @@ export default async function handler(req: any, res: any) {
     !origin || 
     origin.startsWith('http://localhost:') || 
     origin.startsWith('http://127.0.0.1:') || 
-    origin.endsWith('.vercel.app');
+    origin === 'https://infodesk-smartquote.vercel.app' || 
+    (/^https:\/\/infodesk-smartquote[a-z0-9-]*\.vercel\.app$/.test(origin));
 
   res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin ? (origin || '*') : '*');
+  res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin ? (origin || '*') : 'null');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -265,6 +266,10 @@ export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') {
     res.status(200).end();
     return;
+  }
+
+  if (!isAllowedOrigin && origin) {
+    return res.status(403).json({ success: false, error: 'Acesso negado: origem não autorizada.' });
   }
 
   // Rate Limiting defensivo por IP (máximo 60 req/min)
@@ -290,7 +295,6 @@ export default async function handler(req: any, res: any) {
 
     const serpApiKey = 
       process.env.SERPAPI_API_KEY || 
-      process.env.VITE_SERPAPI_API_KEY || 
       '';
 
     const queryVariations = generateQueryVariations(q);

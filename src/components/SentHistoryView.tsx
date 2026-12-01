@@ -1292,7 +1292,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
                         onClick={() => {
                           if (currentStage === 'draft') {
                             const todayFormatted = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
-                            onEditQuote({ ...q, date: todayFormatted, createdAt: new Date().toISOString() });
+                            onEditQuote({ ...q, date: todayFormatted });
                           } else {
                             onEditQuote(q);
                           }
@@ -1337,7 +1337,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
                       onClick={() => {
                         if (currentStage === 'draft') {
                           const todayFormatted = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
-                          onOpenQuote({ ...q, date: todayFormatted, createdAt: new Date().toISOString() });
+                          onOpenQuote({ ...q, date: todayFormatted });
                         } else {
                           onOpenQuote(q);
                         }

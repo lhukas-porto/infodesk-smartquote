@@ -1,3 +1,5 @@
+import dns from 'dns/promises';
+
 export const config = {
   runtime: 'nodejs'
 };
@@ -36,23 +38,54 @@ function identifyStoreFromUrl(url: string): string {
   }
 }
 
-function isSafeExternalUrl(url: string): boolean {
+function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
+  if (
+    clean === '::1' ||
+    clean === '::' ||
+    clean === '0.0.0.0' ||
+    clean.startsWith('fe80:') ||
+    clean.startsWith('fc00:') ||
+    clean.startsWith('fd00:')
+  ) {
+    return true;
+  }
+  const ipv4Match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function isSafeExternalUrl(url: string): Promise<boolean> {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.port && parsed.port !== '80' && parsed.port !== '443') return false;
     const host = parsed.hostname.toLowerCase();
     if (
       host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
       host.endsWith('.local') ||
       host.endsWith('.internal') ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
-      /^169\.254\./.test(host)
+      isPrivateOrReservedIp(host)
     ) {
       return false;
+    }
+    const records = await dns.lookup(host, { all: true }).catch(() => []);
+    if (!records || records.length === 0) return false;
+    for (const rec of records) {
+      if (isPrivateOrReservedIp(rec.address)) return false;
     }
     return true;
   } catch {
@@ -238,7 +271,7 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ success: false, error: 'Parâmetro url é obrigatório e deve iniciar com http:// ou https://' });
   }
 
-  if (!isSafeExternalUrl(targetUrl)) {
+  if (!(await isSafeExternalUrl(targetUrl))) {
     return res.status(400).json({ success: false, error: 'URL inválida ou direcionada para rede privada (SSRF bloqueado).' });
   }
 
@@ -248,22 +281,46 @@ export default async function handler(req: any, res: any) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
 
-    const response = await fetch(targetUrl, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-        'Sec-Ch-Ua': '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
-        'Sec-Ch-Ua-Mobile': '?0',
-        'Sec-Ch-Ua-Platform': '"Windows"',
-        'Sec-Fetch-Dest': 'document',
-        'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Site': 'none',
-        'Sec-Fetch-User': '?1',
-        'Cache-Control': 'no-cache'
+    let currentUrl = targetUrl;
+    let response: Response | null = null;
+    const requestHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+      'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      'Sec-Ch-Ua': '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+      'Sec-Ch-Ua-Mobile': '?0',
+      'Sec-Ch-Ua-Platform': '"Windows"',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-User': '?1',
+      'Cache-Control': 'no-cache'
+    };
+
+    for (let hop = 0; hop < 4; hop++) {
+      response = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: requestHeaders
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) break;
+        const nextUrl = new URL(location, currentUrl).toString();
+        if (!(await isSafeExternalUrl(nextUrl))) {
+          clearTimeout(timeout);
+          return res.status(400).json({ success: false, error: 'Redirecionamento para endereço não autorizado (SSRF bloqueado).' });
+        }
+        currentUrl = nextUrl;
+        continue;
       }
-    });
+      break;
+    }
+
+    if (!response) {
+      clearTimeout(timeout);
+      return res.status(502).json({ success: false, error: 'Sem resposta do servidor de destino.' });
+    }
 
     clearTimeout(timeout);
 

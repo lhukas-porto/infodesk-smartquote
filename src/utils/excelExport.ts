@@ -114,8 +114,8 @@ export async function exportCostSheetToExcel(quote: Quote, dollarRate?: number):
     };
   });
 
-  // 4. Linhas de Dados (Linha 5 até 5 + items.length - 1)
-  const items = quote.items || [];
+  // 4. Linhas de Dados (Linha 5 até 5 + items.length - 1) - exclui itens opcionais dos totais oficiais
+  const items = (quote.items || []).filter(it => !it.isOptional);
   const startRow = 5;
   const numItems = items.length;
 
@@ -126,8 +126,8 @@ export async function exportCostSheetToExcel(quote: Quote, dollarRate?: number):
 
     const isLastRow = idx === numItems - 1;
     const qty = item.quantity || 1;
-    const unitFreight = Number(((item.shippingCost ?? 0) / qty).toFixed(2));
-    const taxRateDecimal = ((item.taxPercent ?? quote.globalTaxPercent ?? 6) / 100);
+    const unitFreight = Number((item.shippingCost ?? quote.globalShipping ?? 0).toFixed(2));
+    const taxRateDecimal = ((item.taxPercent ?? quote.globalTaxPercent ?? 9.1) / 100);
 
     // B: Item
     const cellB = worksheet.getCell(`B${r}`);
@@ -201,14 +201,15 @@ export async function exportCostSheetToExcel(quote: Quote, dollarRate?: number):
     const cellK = worksheet.getCell(`K${r}`);
     const markupPct = item.markupPercent ?? quote.averageMargin ?? 32;
     const markupFactor = Number((1 + markupPct / 100).toFixed(4));
-    const baseEstimatedPrice = (item.costPrice + unitFreight) * markupFactor;
+    const taxDivisor = Math.max(0.01, Number((1 - taxRateDecimal).toFixed(4)));
+    const baseEstimatedPrice = ((item.costPrice + unitFreight) * markupFactor) / taxDivisor;
     const rawPrice = item.unitPrice ?? baseEstimatedPrice;
     const calculatedUnitPrice = rawPrice < 10
       ? Number(rawPrice.toFixed(2))
       : Math.round(rawPrice);
 
     cellK.value = {
-      formula: `IF(H${r}*${markupFactor}<10,ROUND(H${r}*${markupFactor},2),ROUND(H${r}*${markupFactor},0))`,
+      formula: `IF((H${r}*${markupFactor})/${taxDivisor}<10,ROUND((H${r}*${markupFactor})/${taxDivisor},2),ROUND((H${r}*${markupFactor})/${taxDivisor},0))`,
       result: calculatedUnitPrice
     };
     cellK.numFmt = numFmtAccounting;
@@ -595,8 +596,9 @@ export async function exportPurchasesToExcel(
       row.getCell('J').value = Number(vendaTotal.toFixed(2));
       row.getCell('J').numFmt = 'R$ #,##0.00';
 
-      // K: Imposto (Fórmula: J*9.05%)
-      row.getCell('K').value = { formula: `J${currentRow}*9.05%` };
+      // K: Imposto (usa taxa real do item ou padrão 9.1%)
+      const itemTaxRate = Number(item.actualTaxPercent ?? item.taxPercent ?? 9.1) / 100;
+      row.getCell('K').value = { formula: `J${currentRow}*${itemTaxRate.toFixed(4)}` };
       row.getCell('K').numFmt = 'R$ #,##0.00';
 
       // L: Lucro Líquido (Fórmula: IF(H>0, J - K - IF(ISBLANK(I),0,I) - H, 0))

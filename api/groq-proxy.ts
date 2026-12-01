@@ -137,7 +137,16 @@ export default async function handler(req: any, res: any) {
 
     clearTimeout(timeout);
 
-    const data = await groqRes.json();
+    const rawText = await groqRes.text();
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      return res.status(groqRes.status >= 400 ? groqRes.status : 502).json({
+        success: false,
+        error: 'Resposta inválida recebida do servidor Groq.'
+      });
+    }
     return res.status(groqRes.status).json(data);
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';

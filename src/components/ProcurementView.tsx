@@ -1459,8 +1459,9 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       const cost = item.actualCostPrice !== undefined ? item.actualCostPrice : (item.quotedCostPrice * item.quantity);
       const quotedCost = item.quotedCostPrice * item.quantity;
       const shipping = item.actualShippingCost || 0;
-      const rev = item.quotedTotalPrice;
-      const tax = rev * (item.taxPercent / 100);
+      const rev = Number(item.quotedTotalPrice) || 0;
+      const itemTaxPct = item.actualTaxPercent ?? item.taxPercent ?? 9.1;
+      const tax = rev * (itemTaxPct / 100);
 
       purchasedCost += cost;
       purchasedQuotedCost += quotedCost;
@@ -1658,7 +1659,11 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       (q.code && activeItemForPurchase.quoteCode && q.code.trim().toUpperCase() === activeItemForPurchase.quoteCode.trim().toUpperCase())
     );
     if (!targetQuote) {
-      console.warn('[ProcurementView] Proposta de origem não encontrada:', activeItemForPurchase.quoteId, activeItemForPurchase.quoteCode);
+      reportError(
+        'Proposta de origem não encontrada ao salvar compra',
+        { message: `Não foi possível localizar a proposta ${activeItemForPurchase.quoteCode || activeItemForPurchase.quoteId} para vincular esta compra.` },
+        'ProcurementView - handleSavePurchase'
+      );
       return;
     }
 
@@ -2219,7 +2224,7 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
   const handleExportExcel = async () => {
     try {
       const { exportPurchasesToExcel } = await import('../utils/excelExport');
-      exportPurchasesToExcel(filteredItems);
+      await exportPurchasesToExcel(filteredItems);
     } catch (err) {
       console.error('Erro ao exportar compras para Excel:', err);
       reportError('Falha ao exportar compras para Excel', err, 'ProcurementView - handleExportExcel');

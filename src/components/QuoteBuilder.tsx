@@ -1485,7 +1485,13 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
 
   const parsePtBrNumber = (str: string): number => {
     if (!str) return 0;
-    const sanitized = str.toString().trim().replace(/R\$\s?/gi, '').replace(/\./g, '').replace(',', '.');
+    const raw = str.toString().trim().replace(/R\$\s?/gi, '');
+    let sanitized = raw;
+    if (raw.includes(',')) {
+      sanitized = raw.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(raw)) {
+      sanitized = raw.replace(/\./g, '');
+    }
     const parsed = parseFloat(sanitized);
     return isNaN(parsed) ? 0 : parsed;
   };
@@ -3287,7 +3293,7 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
               const newUnitPrice = Number((it.unitPrice * discountFactor).toFixed(2));
               const newTotal = Number((newUnitPrice * it.quantity).toFixed(2));
               const newMarkup = it.costPrice > 0 
-                ? calculateMarkupFromUnitPrice(it.costPrice, newUnitPrice, globalTax, it.shippingCost || 0) 
+                ? calculateMarkupFromUnitPrice(newUnitPrice, it.costPrice, it.shippingCost ?? globalShipping, it.taxPercent ?? globalTax) 
                 : it.markupPercent;
               return {
                 ...it,

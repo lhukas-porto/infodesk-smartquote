@@ -104,7 +104,7 @@ function createProgrammaticContaAzulWorkbook(): ExcelJS.Workbook {
  * 5. Origem do produto em branco
  * 6. Preço de venda com markup padrão
  */
-export async function exportContaAzulExcel(products: Product[], defaultMarkup = 23.5): Promise<void> {
+export async function exportContaAzulExcel(products: Product[], defaultMarkup = 23.5, defaultTax = 9.1): Promise<void> {
   const wb = new ExcelJS.Workbook();
   let ws: ExcelJS.Worksheet | undefined;
 
@@ -145,7 +145,8 @@ export async function exportContaAzulExcel(products: Product[], defaultMarkup = 
 
     const cost = Number(p.costPrice) || 0;
     const markupFactor = 1 + defaultMarkup / 100;
-    const rawPrice = cost * markupFactor;
+    const taxDivisor = Math.max(0.01, 1 - (defaultTax || 9.1) / 100);
+    const rawPrice = (cost * markupFactor) / taxDivisor;
     const salePrice = rawPrice < 10 ? Number(rawPrice.toFixed(2)) : Math.round(rawPrice);
 
     const nameUpperCase = (p.name || '').trim().toUpperCase();

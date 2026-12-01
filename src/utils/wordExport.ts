@@ -240,9 +240,9 @@ export async function buildQuoteWordDocument(quote: Quote, settings: CompanySett
     ]
   });
 
-  // Linhas dos Itens
+  // Linhas dos Itens (apenas itens principais da proposta)
   const itemRows: TableRow[] = [];
-  for (const item of quote.items) {
+  for (const item of (quote.items || []).filter(it => !it.isOptional)) {
     const isException = excDetails.hasException && excDetails.itemNumbers.includes(item.itemNumber);
     const descChildren: (Paragraph)[] = [];
 
@@ -348,7 +348,7 @@ export async function buildQuoteWordDocument(quote: Quote, settings: CompanySett
                 alignment: AlignmentType.CENTER,
                 children: [
                   new TextRun({
-                    text: `R$ ${item.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                    text: `R$ ${Number(item.unitPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                     size: 20
                   })
                 ]
@@ -365,7 +365,7 @@ export async function buildQuoteWordDocument(quote: Quote, settings: CompanySett
                 alignment: AlignmentType.CENTER,
                 children: [
                   new TextRun({
-                    text: `R$ ${item.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                    text: `R$ ${Number(item.totalPrice || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                     size: 20
                   })
                 ]

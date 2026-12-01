@@ -260,7 +260,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     for (const q of filteredQuotes) {
       const amt = q.totalAmount || 0;
       totalQuotedAmount += amt;
-      totalMarginSum += (q.averageMargin || 35);
+      totalMarginSum += (q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 0);
 
       const status = q.status || 'draft';
       const isApproved = status === 'approved';
@@ -317,7 +317,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           categoryMap[cat].totalAmount += itemAmt;
         }
       } else {
-        const estCost = amt * (1 - ((q.averageMargin || 35) / 100));
+        const markup = q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 35;
+        const estCost = markup > 0 ? amt / (1 + (markup / 100)) : amt;
         quoteCost = estCost;
       }
 
@@ -354,7 +355,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .sort((a, b) => b.totalAmount - a.totalAmount)
       .map(cat => ({
         ...cat,
-        percentage: Math.min(100, Math.max(1, (cat.totalAmount / totalCategoryVolume) * 100)),
+        percentage: Math.min(100, Math.max(0, (cat.totalAmount / totalCategoryVolume) * 100)),
         badgeStyle: getCategoryBadgeStyle(cat.category),
         icon: getCategoryIcon(cat.category),
         barColor: getCategoryBarColor(cat.category)

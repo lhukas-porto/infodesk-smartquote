@@ -384,7 +384,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             sku,
             partNumber,
             name,
-            description: '',
+            description,
             category,
             costPrice,
             unit,
@@ -626,8 +626,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     }
 
     const cleanCat = (newProd.category || '').trim();
+    const officialCat = cleanCat ? normalizeToOfficialCategory(cleanCat) : 'Diversos & Sazonais';
     if (cleanCat) {
-      saveRegisteredCategory(cleanCat);
+      saveRegisteredCategory(officialCat);
       setRegisteredCategories(getRegisteredCategories());
     }
 
@@ -637,8 +638,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       sku: unifiedCode || `SKU-${Date.now().toString().slice(-4)}`,
       partNumber: unifiedCode,
       name: cleanName,
-      description: '',
-      category: cleanCat ? normalizeToOfficialCategory(cleanCat) : 'Diversos & Sazonais',
+      description: (newProd.description || '').trim(),
+      category: officialCat,
       costPrice: Number(newProd.costPrice) || 0,
       shippingCost: shippingCost || 0,
       unit: newProd.unit || 'Un.',
@@ -708,8 +709,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       unifiedCode = resolved.partNumber || resolved.sku;
     }
     const cleanCat = (updated.category || '').trim();
+    const officialCat = cleanCat ? normalizeToOfficialCategory(cleanCat) : 'Diversos & Sazonais';
     if (cleanCat) {
-      saveRegisteredCategory(cleanCat);
+      saveRegisteredCategory(officialCat);
       setRegisteredCategories(getRegisteredCategories());
     }
 
@@ -718,8 +720,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       sku: unifiedCode || updated.sku || `SKU-${Date.now().toString().slice(-4)}`,
       partNumber: unifiedCode,
       name: updated.name.trim(),
-      description: '',
-      category: cleanCat ? normalizeToOfficialCategory(cleanCat) : 'Diversos & Sazonais',
+      description: (updated.description || '').trim(),
+      category: officialCat,
       costPrice: Number(updated.costPrice) || 0,
       shippingCost: shippingCost || 0,
       lastUpdated: new Date().toISOString()
@@ -1281,7 +1283,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             sku: '',
             name: '',
             description: '',
-            category: 'Hardware',
+            category: 'Informática, Hardware & Periféricos',
             costPrice: 0,
             unit: 'Un.',
             stock: 10,

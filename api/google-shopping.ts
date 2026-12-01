@@ -78,6 +78,10 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
 
+  if (!isAllowedOrigin && origin) {
+    return res.status(403).json({ success: false, error: 'Acesso negado: origem não autorizada.' });
+  }
+
   // Rate Limiting defensivo por IP (máximo 60 req/min)
   const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'local';
   const now = Date.now();
@@ -101,7 +105,6 @@ export default async function handler(req: any, res: any) {
     // Chave gerenciada estritamente no ambiente do servidor (não aceita via GET query string pública)
     const apiKey = 
       process.env.SERPAPI_API_KEY || 
-      process.env.VITE_SERPAPI_API_KEY || 
       process.env.VALUESERP_API_KEY || 
       (req.body?.apiKey as string) || 
       '';

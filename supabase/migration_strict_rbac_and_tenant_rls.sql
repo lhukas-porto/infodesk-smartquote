@@ -31,12 +31,10 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
   SELECT (
     auth.role() = 'service_role' OR
-    auth.jwt() ->> 'email' IN ('lucas@infodesk.net.br') OR
-    (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin'
-  );
 $$;
 
 -- 3. Função de Segurança Auxiliar: Checagem de Usuário Corporativo Autorizado
@@ -45,13 +43,13 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
   SELECT (
     auth.role() = 'service_role' OR
     is_smartquote_admin() OR
     (auth.role() = 'authenticated' AND (
-      auth.jwt() ->> 'email' LIKE '%@infodesk.net.br' OR
-      (auth.jwt() -> 'app_metadata' ->> 'authorized')::BOOLEAN = true
+      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.net.br' OR
     ))
   );
 $$;
@@ -283,10 +281,8 @@ BEGIN
     global_tax_percent = EXCLUDED.global_tax_percent,
     global_shipping = EXCLUDED.global_shipping,
     status = EXCLUDED.status,
-    recipient_emails = EXCLUDED.recipient_emails,
-    cc_emails = EXCLUDED.cc_emails,
-    sent_at = EXCLUDED.sent_at,
-    client_order_number = EXCLUDED.client_order_number,
+    recipient_emails = CASE WHEN array_length(EXCLUDED.recipient_emails, 1) > 0 THEN EXCLUDED.recipient_emails ELSE quotes.recipient_emails END,
+    cc_emails = CASE WHEN array_length(EXCLUDED.cc_emails, 1) > 0 THEN EXCLUDED.cc_emails ELSE quotes.cc_emails END,
     approved_at = EXCLUDED.approved_at,
     approved_total_amount = EXCLUDED.approved_total_amount,
     updated_at = NOW()
@@ -302,20 +298,22 @@ BEGIN
       product_id,
       name,
       description,
+      raw_search_query,
       part_number,
       ncm,
-      category,
       unit,
       cost_price,
       markup_percent,
       tax_percent,
-      shipping_cost,
       unit_price,
       quantity,
       total_price,
       supplier,
       source_url,
       image_url,
+      show_image,
+      approved,
+      approved_quantity,
       purchase_status,
       actual_cost_price,
       actual_unit_cost_price,
@@ -334,20 +332,21 @@ BEGIN
       CASE WHEN item->>'product_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (item->>'product_id')::UUID ELSE NULL END,
       COALESCE(item->>'name', ''),
       COALESCE(item->>'description', ''),
+      COALESCE(item->>'raw_search_query', item->>'name', ''),
       item->>'part_number',
       item->>'ncm',
-      item->>'category',
       COALESCE(item->>'unit', 'Un.'),
       COALESCE((item->>'cost_price')::NUMERIC, (item->>'costPrice')::NUMERIC, 0),
       COALESCE((item->>'markup_percent')::NUMERIC, (item->>'markupPercent')::NUMERIC, 35),
-      COALESCE((item->>'tax_percent')::NUMERIC, (item->>'taxPercent')::NUMERIC, 6),
+      COALESCE((item->>'tax_percent')::NUMERIC, (item->>'taxPercent')::NUMERIC, 9.1),
       COALESCE((item->>'shipping_cost')::NUMERIC, (item->>'shippingCost')::NUMERIC, 0),
-      COALESCE((item->>'unit_price')::NUMERIC, (item->>'unitPrice')::NUMERIC, 0),
       COALESCE((item->>'quantity')::NUMERIC, 1),
       COALESCE((item->>'total_price')::NUMERIC, (item->>'totalPrice')::NUMERIC, 0),
       item->>'supplier',
-      item->>'source_url',
       item->>'image_url',
+      COALESCE((item->>'show_image')::BOOLEAN, false),
+      COALESCE((item->>'approved')::BOOLEAN, false),
+      (item->>'approved_quantity')::NUMERIC,
       COALESCE(item->>'purchase_status', 'pending'),
       (item->>'actual_cost_price')::NUMERIC,
       (item->>'actual_unit_cost_price')::NUMERIC,

@@ -39,8 +39,8 @@ export const QuoteApprovalModal: React.FC<QuoteApprovalModalProps> = ({
     const initialState: Record<string, ItemApprovalState> = {};
     (quote.items || []).forEach((item, index) => {
       const key = getItemKey(item, index);
-      // Se a proposta está sendo aprovada, o padrão comercial é aprovar os produtos cotados
-      const initialApproved = item.approved !== false;
+      // Itens opcionais não devem ser pré-aprovados automaticamente
+      const initialApproved = !item.isOptional && item.approved !== false;
       const qty = (item.approvedQuantity !== undefined && item.approvedQuantity > 0) 
         ? item.approvedQuantity 
         : (item.quantity > 0 ? item.quantity : 1);
@@ -68,7 +68,7 @@ export const QuoteApprovalModal: React.FC<QuoteApprovalModalProps> = ({
     const initialState: Record<string, ItemApprovalState> = {};
     (quote.items || []).forEach((item, index) => {
       const key = getItemKey(item, index);
-      const initialApproved = item.approved !== false;
+      const initialApproved = !item.isOptional && item.approved !== false;
       const qty = (item.approvedQuantity !== undefined && item.approvedQuantity > 0) 
         ? item.approvedQuantity 
         : (item.quantity > 0 ? item.quantity : 1);
@@ -87,6 +87,7 @@ export const QuoteApprovalModal: React.FC<QuoteApprovalModalProps> = ({
     let approvedItemsCount = 0;
     let approvedAmount = 0;
     let approvedCost = 0;
+    let approvedTaxes = 0;
 
     (quote.items || []).forEach((item, index) => {
       const key = getItemKey(item, index);
@@ -94,12 +95,16 @@ export const QuoteApprovalModal: React.FC<QuoteApprovalModalProps> = ({
       if (state && state.approved) {
         approvedItemsCount++;
         const qty = state.approvedQuantity || (item.quantity > 0 ? item.quantity : 1);
-        approvedAmount += item.unitPrice * qty;
-        approvedCost += (item.costPrice + (item.shippingCost || 0)) * qty;
+        const itemRevenue = item.unitPrice * qty;
+        const itemTax = item.taxPercent ?? quote.globalTaxPercent ?? 9.1;
+        const itemShip = item.shippingCost ?? quote.globalShipping ?? 0;
+        approvedAmount += itemRevenue;
+        approvedCost += (item.costPrice + itemShip) * qty;
+        approvedTaxes += itemRevenue * (itemTax / 100);
       }
     });
 
-    const approvedProfit = approvedAmount - approvedCost;
+    const approvedProfit = approvedAmount - approvedCost - approvedTaxes;
     const margin = approvedCost > 0 ? (approvedProfit / approvedCost) * 100 : 0;
 
     return {

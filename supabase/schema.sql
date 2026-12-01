@@ -368,19 +368,18 @@ ON CONFLICT (id) DO UPDATE SET
   locations = EXCLUDED.locations;
 
 -- 12.3 Compradores Vinculados
-INSERT INTO client_contacts (id, company_id, name, title, email, phone, role, location) VALUES
-('cont-alex-ubec', 'comp-ubec', 'Alex Pereira da Silva Vasconcellos', 'Sr.', 'alex.vasconcellos@ubec.edu.br', '(61) 3403-2944', 'Comprador', 'Brasília'),
-('cont-rafael-ubec', 'comp-ubec', 'Rafael Costa', 'Sr.', 'rafael.costa@ubec.edu.br', '(61) 3403-2900', 'Comprador', 'Coronel Fabriciano'),
-('cont-marcelo-pauloctavio', 'comp-pauloctavio', 'Marcelo Mattos', 'Sr.', 'marcelo.mattos@casashoppingpauloctavio.com', '(61) 3218-4000', 'Comprador', 'Brasília'),
-('cont-alexandra-cnc', 'comp-cnc', 'Alexandra Oliveira', 'Srta.', 'alexandraoliveira@cnc.org.br', '(61) 3033-0000', 'Compradora', 'Brasília'),
-('cont-paulo-infra', 'comp-inframerica', 'Paulo Silva', 'Sr.', 'compras@inframerica.aero', '(61) 3364-9000', 'Comprador Sênior', 'Brasília'),
-('cont-mariana-infra', 'comp-inframerica', 'Mariana Duarte', 'Srta.', 'mariana.duarte@inframerica.aero', '(61) 3364-9015', 'Suprimentos & TI', 'Brasília'),
-('cont-compras-terraco', 'comp-terraco', 'Equipe de Suprimentos', 'Sr.', 'suprimentos@terraco.com.br', '(61) 3403-2944', 'Comprador', 'Brasília')
+INSERT INTO client_contacts (id, company_id, name, title, email, phone, location) VALUES
+('cont-alex-ubec', 'comp-ubec', 'Alex Pereira da Silva Vasconcellos', 'Sr.', 'alex.vasconcellos@ubec.edu.br', '(61) 3403-2944', 'Brasília'),
+('cont-rafael-ubec', 'comp-ubec', 'Rafael Costa', 'Sr.', 'rafael.costa@ubec.edu.br', '(61) 3403-2900', 'Coronel Fabriciano'),
+('cont-marcelo-pauloctavio', 'comp-pauloctavio', 'Marcelo Mattos', 'Sr.', 'marcelo.mattos@casashoppingpauloctavio.com', '(61) 3218-4000', 'Brasília'),
+('cont-alexandra-cnc', 'comp-cnc', 'Alexandra Oliveira', 'Srta.', 'alexandraoliveira@cnc.org.br', '(61) 3033-0000', 'Brasília'),
+('cont-paulo-infra', 'comp-inframerica', 'Paulo Silva', 'Sr.', 'compras@inframerica.aero', '(61) 3364-9000', 'Brasília'),
+('cont-mariana-infra', 'comp-inframerica', 'Mariana Duarte', 'Srta.', 'mariana.duarte@inframerica.aero', '(61) 3364-9015', 'Brasília'),
+('cont-compras-terraco', 'comp-terraco', 'Equipe de Suprimentos', 'Sr.', 'suprimentos@terraco.com.br', '(61) 3403-2944', 'Brasília')
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   email = EXCLUDED.email,
   phone = EXCLUDED.phone,
-  role = EXCLUDED.role,
   location = EXCLUDED.location;
 
 -- 12.4 Produtos Iniciais no Catálogo

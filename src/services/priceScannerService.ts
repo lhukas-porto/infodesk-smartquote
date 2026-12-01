@@ -1680,16 +1680,17 @@ export async function scanSingleProductPrice(
   }
 
   const activeKey = geminiApiKey || getStoredGeminiKey();
+  const canUseGemini = Boolean(activeKey || typeof window !== 'undefined');
 
   // 1. PRIORIDADE VISUAL: Se tiver imagem de referência, identifica o produto via Gemini Vision
-  if (activeKey && imageSource) {
+  if (canUseGemini && imageSource) {
     try {
       const discovered = await phase1DiscoverProductsFromText(cleanQ, {
         imageSource,
-        geminiApiKey: activeKey
+        geminiApiKey: activeKey || 'proxy'
       });
       if (discovered && discovered.length > 0) {
-        const enriched = await phase2EnrichAndScanPrice(discovered[0], cleanQ, activeKey);
+        const enriched = await phase2EnrichAndScanPrice(discovered[0], cleanQ, activeKey || 'proxy');
         if (enriched) {
           saveScanResultToCache(cleanQ, enriched);
           return enriched;
@@ -1699,9 +1700,9 @@ export async function scanSingleProductPrice(
       console.warn('[scanSingleProductPrice] Falha na identificação visual por foto:', err);
     }
   }
-  if (activeKey) {
+  if (canUseGemini) {
     try {
-      const geminiResult = await executeGeminiSearchGrounding(cleanQ, activeKey);
+      const geminiResult = await executeGeminiSearchGrounding(cleanQ, activeKey || 'proxy');
       if (geminiResult) {
         saveScanResultToCache(cleanQ, geminiResult);
         return geminiResult;
@@ -4138,7 +4139,7 @@ Retorne ESTRITAMENTE um JSON válido no formato:
       }, 25000);
 
       if (callRes.rateLimited) {
-        break;
+        continue;
       }
 
       if (!callRes.ok || !callRes.data) continue;
@@ -4155,7 +4156,7 @@ Retorne ESTRITAMENTE um JSON válido no formato:
               manufacturer: (parsed.manufacturer || parsed.brand || '').trim(),
               model: (parsed.model || '').trim(),
               partNumber: (parsed.partNumber || '').trim(),
-              category: (parsed.category || 'Suprimentos').trim(),
+              category: normalizeToOfficialCategory((parsed.category || 'Diversos & Sazonais').trim()),
               confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.9,
               ncm: cleanNcmCode(parsed.ncm || ''),
               ean: (parsed.ean || '').trim(),
@@ -4614,12 +4615,13 @@ export async function runBatchPhase2Scan(
   const processItem = async (product: DiscoveredProduct): Promise<ScannedPriceResult> => {
     try {
       let res: ScannedPriceResult | null = null;
-      if (activeKey) {
-        res = await phase2EnrichAndScanPrice(product, product.originalQuery || product.standardizedName, activeKey);
+      const canUseGemini = Boolean(activeKey || typeof window !== 'undefined');
+      if (canUseGemini) {
+        res = await phase2EnrichAndScanPrice(product, product.originalQuery || product.standardizedName, activeKey || 'proxy');
       }
 
       if (!res) {
-        res = await scanSingleProductPrice(product.standardizedName, activeKey);
+        res = await scanSingleProductPrice(product.standardizedName, activeKey || 'proxy');
       }
 
       res.quantity = product.quantity || 1;
@@ -4660,10 +4662,17 @@ export async function runBatchPhase2Scan(
         ? product.images
         : (product.imageUrl ? [product.imageUrl] : []);
       const selectedImgIdx = product.selectedImageIndex ?? 0;
-      const chosenPhoto = productImages[selectedImgIdx] || product.imageUrl || product.customerPhotoUrl;
+      const chosenPhoto = product.customerPhotoUrl || res.imageUrl || productImages[selectedImgIdx] || product.imageUrl;
 
-      res.images = productImages;
-      res.selectedImageIndex = selectedImgIdx;
+      const mergedGallery = Array.from(new Set([
+        ...(product.customerPhotoUrl ? [product.customerPhotoUrl] : []),
+        ...(res.imageUrl ? [res.imageUrl] : []),
+        ...(res.images || []),
+        ...productImages
+      ].filter(Boolean)));
+
+      res.images = mergedGallery;
+      res.selectedImageIndex = 0;
       if (chosenPhoto) {
         res.imageUrl = chosenPhoto;
       } else if (res.buyUrl && !res.buyUrl.includes('google.com/search')) {

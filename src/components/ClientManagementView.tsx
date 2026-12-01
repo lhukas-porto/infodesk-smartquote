@@ -168,8 +168,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
         if (!q) return;
         if (q.clientCompanyId) {
           map.set(q.clientCompanyId, (map.get(q.clientCompanyId) || 0) + 1);
-        }
-        if (q.clientCompany) {
+        } else if (q.clientCompany) {
           const norm = q.clientCompany.toLowerCase().trim().replace(/^(ao|à|a|para)\s+/i, '');
           map.set(norm, (map.get(norm) || 0) + 1);
         }

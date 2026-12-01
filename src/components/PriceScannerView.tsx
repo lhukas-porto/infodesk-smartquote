@@ -1350,8 +1350,8 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
           unitPrice,
           quantity: prod.quantity || 1,
           unit: prod.unit || 'Un.',
-          supplier: '',
-          sourceUrl: ''
+          supplier: prod.supplier || '',
+          sourceUrl: prod.sourceUrl || ''
         });
       }
     });
@@ -1465,8 +1465,8 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         unitPrice,
         quantity: item.quantity || 1,
         unit: item.unit || 'Un.',
-        supplier: '',
-        sourceUrl: ''
+        supplier: item.store || item.allOffers?.[0]?.store || '',
+        sourceUrl: item.buyUrl || item.allOffers?.[0]?.link || ''
       };
     });
 
@@ -1556,8 +1556,8 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         unitPrice,
         quantity: item.quantity || 1,
         unit: item.unit || 'Un.',
-        supplier: '',
-        sourceUrl: ''
+        supplier: item.store || item.allOffers?.[0]?.store || '',
+        sourceUrl: item.buyUrl || item.allOffers?.[0]?.link || ''
       };
     }
 
@@ -1806,8 +1806,8 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
                   description: catalogProd?.description || recentCachedPrice.name,
                   partNumber: recentCachedPrice.partNumber,
                   costPrice: recentCachedPrice.costPrice,
-                  supplier: '',
-                  sourceUrl: '',
+                  supplier: catalogProd?.supplier || recentCachedPrice.supplier || '',
+                  sourceUrl: catalogProd?.sourceUrl || recentCachedPrice.sourceUrl || '',
                   quantity: 1
                 });
                 showToast('Preço do histórico adicionado à cotação!');

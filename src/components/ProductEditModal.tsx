@@ -401,7 +401,7 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
 
     const rawCategory = (draft.category || '').trim();
     const finalCategory = rawCategory
-      ? (allCategoryOptions.find(c => c.toLowerCase() === rawCategory.toLowerCase()) || normalizeToOfficialCategory(rawCategory))
+      ? normalizeToOfficialCategory(rawCategory)
       : 'Diversos & Sazonais';
 
     if (finalCategory && onAddCategory) {
@@ -804,9 +804,10 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
                     onAddOption={(newCat) => {
                       const clean = newCat.trim();
                       if (!clean) return;
-                      setDraft(prev => ({ ...prev, category: clean }));
-                      setLocalCategories(prev => prev.includes(clean) ? prev : [...prev, clean]);
-                      if (onAddCategory) onAddCategory(clean);
+                      const official = normalizeToOfficialCategory(clean);
+                      setDraft(prev => ({ ...prev, category: official }));
+                      setLocalCategories(prev => prev.includes(official) ? prev : [...prev, official]);
+                      if (onAddCategory) onAddCategory(official);
                     }}
                     defaultValue="Diversos & Sazonais"
                     textAlign="left"

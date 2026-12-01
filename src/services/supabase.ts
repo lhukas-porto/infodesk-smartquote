@@ -683,8 +683,19 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       total_profit: Number(quote.totalProfit || 0),
       total_amount: Number(quote.totalAmount || 0),
       average_margin: Number(quote.averageMargin || 35),
-      global_tax_percent: Number(quote.globalTaxPercent ?? 6),
+      global_markup_percent: Number(quote.globalMarkupPercent ?? quote.averageMargin ?? 35),
+      global_tax_percent: Number(quote.globalTaxPercent ?? 9.1),
       global_shipping: Number(quote.globalShipping ?? 0),
+      recipient_emails: Array.isArray(quote.recipientEmails)
+        ? quote.recipientEmails
+        : (typeof quote.recipientEmails === 'string' && quote.recipientEmails.trim()
+            ? quote.recipientEmails.split(/[,;]+/).map(s => s.trim()).filter(Boolean)
+            : []),
+      cc_emails: Array.isArray(quote.ccEmails)
+        ? quote.ccEmails
+        : (typeof quote.ccEmails === 'string' && quote.ccEmails.trim()
+            ? quote.ccEmails.split(/[,;]+/).map(s => s.trim()).filter(Boolean)
+            : []),
       status: (quote.sentAt && (!quote.status || quote.status === 'draft')) || (quote.code && quote.code.trim().toUpperCase() === 'CNC 210926-3') ? 'sent' : (quote.status || 'draft'),
       sent_at: quote.sentAt || (quote.status === 'sent' ? (quote.createdAt || null) : null),
       client_order_number: quote.clientOrderNumber || null,
@@ -853,9 +864,12 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
         // ROLLBACK DEFENSIVO: Restaura imediatamente os itens anteriores para nunca perder dados no banco
         if (previousItems && previousItems.length > 0) {
           try {
-            await supabase.from('quote_items').insert(previousItems);
-          } catch {
-            // Silencioso se a rede caiu
+            const { error: rollbackErr } = await supabase.from('quote_items').insert(previousItems);
+            if (rollbackErr) {
+              reportError('Falha ao restaurar itens anteriores após erro no banco', rollbackErr, `Proposta: ${quote.code}`);
+            }
+          } catch (rollbackCatchErr) {
+            reportError('Falha crítica de rede no rollback de itens', rollbackCatchErr, `Proposta: ${quote.code}`);
           }
         }
         reportError('Incompatibilidade de Schema no Banco (Tabela quote_items)', itemsInsertError, 'Supabase - quote_items.insert');
@@ -891,7 +905,7 @@ export async function deleteQuoteFromSupabase(code?: string, id?: string): Promi
       const { data: matchedQuotes, error: matchErr } = await supabase
         .from('quotes')
         .select('id')
-        .or(`code.eq.${cleanCode},code.ilike.%${cleanCode}%,code.ilike.%${normCode}%`);
+        .or(`code.eq.${cleanCode},code.ilike.${cleanCode},code.ilike.${normCode}`);
 
       if (matchErr) throw matchErr;
 
@@ -912,12 +926,11 @@ export async function deleteQuoteFromSupabase(code?: string, id?: string): Promi
       if (qIdErr) throw qIdErr;
     }
 
-    // 3. Deleta a proposta na tabela quotes por código exato e variações
+    // 3. Deleta a proposta na tabela quotes por código exato
     if (code) {
       const cleanCode = code.trim();
       const { error: codeErr } = await supabase.from('quotes').delete().eq('code', cleanCode);
       if (codeErr) throw codeErr;
-      await supabase.from('quotes').delete().ilike('code', `%${cleanCode}%`);
     }
   } catch (err) {
     console.warn('Erro ao deletar orçamento no Supabase:', err);
@@ -1052,7 +1065,26 @@ export async function fetchProductsFromSupabase(options?: { forceFull?: boolean 
     }));
 
     if (canUseDelta) {
-      return [...mappedRemote, ...localProducts];
+      const deltaById = new Map<string, Product>();
+      const deltaBySku = new Map<string, Product>();
+      mappedRemote.forEach(mp => {
+        if (mp.id) deltaById.set(mp.id, mp);
+        if (mp.sku) deltaBySku.set(mp.sku.trim().toLowerCase(), mp);
+      });
+
+      const merged = localProducts.map(lp => {
+        const skuKey = (lp.sku || '').trim().toLowerCase();
+        const match = (lp.id && deltaById.get(lp.id)) || (skuKey && deltaBySku.get(skuKey));
+        if (match) {
+          if (match.id) deltaById.delete(match.id);
+          if (match.sku) deltaBySku.delete(match.sku.trim().toLowerCase());
+          return match;
+        }
+        return lp;
+      });
+
+      const brandNew = Array.from(deltaById.values());
+      return [...brandNew, ...merged];
     }
 
     return mappedRemote;
@@ -1240,10 +1272,13 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
     const BATCH_SIZE = 50;
     for (let i = 0; i < payloads.length; i += BATCH_SIZE) {
       const chunk = payloads.slice(i, i + BATCH_SIZE);
-      await supabase.from('products').upsert(chunk, { onConflict: 'sku' });
+      const { error: batchErr } = await supabase.from('products').upsert(chunk, { onConflict: 'sku' });
+      if (batchErr) {
+        reportError('Falha ao sincronizar lote de produtos no Supabase', batchErr, `Lote ${i / BATCH_SIZE + 1}`);
+      }
     }
   } catch (err) {
-    console.warn('Erro ao sincronizar lote de produtos no Supabase:', err);
+    reportError('Erro inesperado ao sincronizar lote de produtos', err, 'Supabase - syncBatchProductsToSupabase');
   } finally {
     isBatchSyncingProducts = false;
   }
@@ -1277,7 +1312,7 @@ export async function deleteProductFromSupabase(
 ): Promise<void> {
   if (!supabase || !productIdOrSku) return;
   try {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productIdOrSku);
+    const isUuid = isValidUuid(productIdOrSku);
 
     // 1. Exclui por UUID se for UUID válido
     if (isUuid) {
