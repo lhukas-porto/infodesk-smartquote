@@ -3344,6 +3344,78 @@ export const App: React.FC = () => {
     setActiveTab('purchases');
   }, [setActiveTab]);
 
+  const lastAutoCloudSyncRef = useRef<number>(0);
+
+  const syncQuotesAutoInBackground = useCallback(async () => {
+    if (!authenticatedUserEmail || !isSupabaseConfigured) return;
+    const now = Date.now();
+    if (now - lastAutoCloudSyncRef.current < 30000) return; // Cooldown de 30s
+    lastAutoCloudSyncRef.current = now;
+
+    try {
+      const remoteQuotes = await fetchQuotesFromSupabase();
+      if (!remoteQuotes || remoteQuotes.length === 0) return;
+
+      setQuotes(prev => {
+        const activeEditingCode = normalizeQuoteCode(currentQuoteRef.current?.code);
+        const activeEditingId = currentQuoteRef.current?.id;
+        const map = new Map<string, Quote>();
+        prev.forEach(q => {
+          const key = q.id || normalizeQuoteCode(q.code);
+          if (key) map.set(key, q);
+        });
+
+        let hasAnyDiff = false;
+        remoteQuotes.forEach(rq => {
+          const key = rq.id || normalizeQuoteCode(rq.code);
+          if (!key) return;
+          // Não sobrescreve a proposta que o usuário está editando ativamente no momento
+          if (
+            (activeEditingId && rq.id === activeEditingId) ||
+            (activeEditingCode && normalizeQuoteCode(rq.code) === activeEditingCode)
+          ) {
+            return;
+          }
+          const existing = map.get(key);
+          if (!existing) {
+            map.set(key, rq);
+            hasAnyDiff = true;
+          } else {
+            const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+            const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
+            if (remoteTs > existingTs) {
+              map.set(key, { ...existing, ...rq, items: (rq.items && rq.items.length > 0) ? rq.items : existing.items });
+              hasAnyDiff = true;
+            }
+          }
+        });
+
+        if (!hasAnyDiff) return prev;
+        return Array.from(map.values());
+      });
+    } catch {
+      // Falha pontual em background não deve interromper o fluxo de navegação
+    }
+  }, [authenticatedUserEmail]);
+
+  // Sincroniza automaticamente ao entrar nas abas de Histórico, Compras ou Dashboard
+  useEffect(() => {
+    if (activeTab === 'history' || activeTab === 'purchases' || activeTab === 'dashboard') {
+      syncQuotesAutoInBackground();
+    }
+  }, [activeTab, syncQuotesAutoInBackground]);
+
+  // Sincroniza automaticamente ao retornar para a aba do navegador
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncQuotesAutoInBackground();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [syncQuotesAutoInBackground]);
+
   const handleRefreshQuotesFromCloud = useCallback(async () => {
     try {
       const fullRemote = await fetchAllQuotesFromSupabaseFull();

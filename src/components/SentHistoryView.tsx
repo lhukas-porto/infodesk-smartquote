@@ -832,19 +832,6 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
               <span>Período</span>
             </button>
           </div>
-
-          {onRefreshQuotesFromCloud && (
-            <button
-              type="button"
-              onClick={handleFullCloudSync}
-              disabled={isSyncingCloud}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 flex items-center gap-1.5 bg-white border border-slate-200 hover:border-sky-300 hover:bg-sky-50 text-slate-700 hover:text-sky-700 shadow-2xs disabled:opacity-50"
-              title="Recarregar todas as propostas da nuvem (Supabase) sem limites de cache"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin text-sky-600' : 'text-slate-500'}`} />
-              <span>{isSyncingCloud ? 'Sincronizando...' : 'Atualizar Nuvem'}</span>
-            </button>
-          )}
         </div>
 
       </div>
