@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { 
   Send, 
   CheckCircle2, 
@@ -208,6 +208,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
 
   const [selectedStageFilter, setSelectedStageFilter] = useState<StageId | 'all'>(initialStageFilter);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [onlyFollowUpDue, setOnlyFollowUpDue] = useState(false);
   const [sortBy, setSortBy] = useState<'recent' | 'amount_desc' | 'amount_asc'>('recent');
   const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null);
@@ -518,13 +519,13 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
       Boolean(q.clientCompany && q.clientCompany.trim())
     );
 
-    const hasSearch = Boolean(searchTerm.trim());
+    const hasSearch = Boolean(deferredSearchTerm.trim());
 
     // REGRA DE OURO DO LUCAS: Quando o usuário digita um termo de busca (ex: "SC 006342"),
     // a pesquisa DEVE varrer TODAS as propostas comerciais do sistema, sem ser restringida por data nem estágio!
     // Nenhuma cotação pode ficar oculta quando o usuário pesquisa por ela.
     if (hasSearch) {
-      const rawTerm = searchTerm.trim();
+      const rawTerm = deferredSearchTerm.trim();
       const term = normalizeSearchText(rawTerm);
       const termNoSpaces = term.replace(/[^a-z0-9]/gi, '');
       const tokens = term.split(/[\s\-–—/]+/).filter(t => t.length >= 2);
@@ -606,7 +607,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
         if (sortBy === 'amount_asc') return (a.totalAmount || 0) - (b.totalAmount || 0);
         return getSortTimestamp(b) - getSortTimestamp(a);
       });
-  }, [dateFilteredQuotes, quotes, selectedStageFilter, onlyFollowUpDue, searchTerm, sortBy]);
+  }, [dateFilteredQuotes, quotes, selectedStageFilter, onlyFollowUpDue, deferredSearchTerm, sortBy]);
 
   return (
     <div className="space-y-5 animate-fadeIn">

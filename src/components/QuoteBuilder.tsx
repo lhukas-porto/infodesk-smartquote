@@ -292,14 +292,15 @@ const ItemNameTextarea: React.FC<ItemNameTextareaProps> = React.memo(({
       .slice(0, 8);
   }, [searchQuery, products]);
 
+  const assignTextareaRef = useCallback((el: HTMLTextAreaElement | null) => {
+    textareaDomRef.current = el;
+    setTextareaRef(el);
+  }, [setTextareaRef]);
+
   return (
     <div className="flex-1 min-w-0 relative sq-item-autocomplete-container">
       <textarea
-        ref={(el) => {
-          textareaDomRef.current = el;
-          setTextareaRef(el);
-          if (el) adjustHeight(el);
-        }}
+        ref={assignTextareaRef}
         rows={1}
         value={localValue}
         onFocus={() => {
@@ -379,6 +380,116 @@ const ItemNameTextarea: React.FC<ItemNameTextareaProps> = React.memo(({
         </div>
       )}
     </div>
+  );
+});
+
+interface DebouncedFieldProps {
+  value: string;
+  onCommit: (val: string) => void;
+  className?: string;
+  disabled?: boolean;
+  rows?: number;
+}
+
+const DebouncedTextInput: React.FC<DebouncedFieldProps> = React.memo(({ value, onCommit, className, disabled }) => {
+  const [localVal, setLocalVal] = useState(value || '');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedRef = useRef(value || '');
+  const localValRef = useRef(localVal);
+  localValRef.current = localVal;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if ((value || '') !== lastCommittedRef.current) {
+      setLocalVal(value || '');
+      lastCommittedRef.current = value || '';
+    }
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (localValRef.current !== lastCommittedRef.current) {
+        onCommitRef.current(localValRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <input
+      type="text"
+      disabled={disabled}
+      value={localVal}
+      onChange={(e) => {
+        const val = e.target.value;
+        setLocalVal(val);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          lastCommittedRef.current = val;
+          onCommitRef.current(val);
+        }, 220);
+      }}
+      onBlur={() => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        if (localValRef.current !== lastCommittedRef.current) {
+          lastCommittedRef.current = localValRef.current;
+          onCommitRef.current(localValRef.current);
+        }
+      }}
+      className={className}
+    />
+  );
+});
+
+const DebouncedTextarea: React.FC<DebouncedFieldProps> = React.memo(({ value, onCommit, className, disabled, rows = 3 }) => {
+  const [localVal, setLocalVal] = useState(value || '');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedRef = useRef(value || '');
+  const localValRef = useRef(localVal);
+  localValRef.current = localVal;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if ((value || '') !== lastCommittedRef.current) {
+      setLocalVal(value || '');
+      lastCommittedRef.current = value || '';
+    }
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (localValRef.current !== lastCommittedRef.current) {
+        onCommitRef.current(localValRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <textarea
+      rows={rows}
+      disabled={disabled}
+      value={localVal}
+      onChange={(e) => {
+        const val = e.target.value;
+        setLocalVal(val);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          lastCommittedRef.current = val;
+          onCommitRef.current(val);
+        }, 220);
+      }}
+      onBlur={() => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        if (localValRef.current !== lastCommittedRef.current) {
+          lastCommittedRef.current = localValRef.current;
+          onCommitRef.current(localValRef.current);
+        }
+      }}
+      className={className}
+    />
   );
 });
 
@@ -4078,10 +4189,9 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 <span>Código / Referência</span>
               </label>
             </div>
-            <input
-              type="text"
+            <DebouncedTextInput
               value={currentQuote.code}
-              onChange={(e) => setCurrentQuote(prev => ({ ...prev, code: e.target.value }))}
+              onCommit={(val) => setCurrentQuote(prev => ({ ...prev, code: val }))}
               className="w-full h-10 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 hover:border-sky-400 focus:border-sky-500 rounded-xl px-3.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 font-mono font-medium transition"
             />
           </div>
@@ -4095,10 +4205,9 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
               Assunto do E-mail
             </span>
           </label>
-          <input
-            type="text"
+          <DebouncedTextInput
             value={currentQuote.subject || ''}
-            onChange={(e) => setCurrentQuote(prev => ({ ...prev, subject: e.target.value }))}
+            onCommit={(val) => setCurrentQuote(prev => ({ ...prev, subject: val }))}
             className="w-full h-10 bg-slate-50 hover:bg-white focus:bg-white border border-slate-300 hover:border-sky-400 focus:border-sky-500 rounded-xl px-3.5 text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-sky-500/20 transition"
           />
         </div>
@@ -4665,7 +4774,7 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                                     (e.target as HTMLImageElement).style.display = 'none';
                                   }}
                                 />
-                                <div className="absolute inset-0 bg-sky-950/50 opacity-0 group-hover/img:opacity-100 transition flex flex-col items-center justify-center text-white backdrop-blur-[0.5px]">
+                                <div className="absolute inset-0 bg-sky-950/50 opacity-0 group-hover/img:opacity-100 transition flex flex-col items-center justify-center text-white">
                                   <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow-sm" />
                                 </div>
                               </>
@@ -5434,10 +5543,9 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 </button>
               ))}
             </div>
-            <input
-              type="text"
+            <DebouncedTextInput
               value={currentQuote.validityDays}
-              onChange={(e) => setCurrentQuote(prev => ({ ...prev, validityDays: e.target.value }))}
+              onCommit={(val) => setCurrentQuote(prev => ({ ...prev, validityDays: val }))}
               className="w-full h-9 bg-slate-50 border border-slate-300 rounded-xl px-3 text-slate-800 focus:outline-none focus:border-sky-500 text-xs font-medium"
             />
           </div>
@@ -5498,10 +5606,9 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 </button>
               ))}
             </div>
-            <input
-              type="text"
+            <DebouncedTextInput
               value={currentQuote.paymentTerms}
-              onChange={(e) => setCurrentQuote(prev => ({ ...prev, paymentTerms: e.target.value }))}
+              onCommit={(val) => setCurrentQuote(prev => ({ ...prev, paymentTerms: val }))}
               className="w-full h-9 bg-slate-50 border border-slate-300 rounded-xl px-3 text-slate-800 focus:outline-none focus:border-sky-500 text-xs font-medium"
             />
           </div>
@@ -5805,10 +5912,9 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 );
               })}
             </div>
-            <input
-              type="text"
+            <DebouncedTextInput
               value={currentQuote.warrantyTerms}
-              onChange={(e) => setCurrentQuote(prev => ({ ...prev, warrantyTerms: e.target.value }))}
+              onCommit={(val) => setCurrentQuote(prev => ({ ...prev, warrantyTerms: val }))}
               className="w-full h-9 bg-slate-50 border border-slate-300 rounded-xl px-3 text-slate-800 focus:outline-none focus:border-sky-500 text-xs font-medium"
             />
           </div>
@@ -5833,11 +5939,10 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 <span>Exibir na proposta</span>
               </label>
             </div>
-            <input
-              type="text"
+            <DebouncedTextInput
               disabled={!shouldDisplayShippingInProposal(currentQuote)}
               value={currentQuote.shippingTerms || `Frete incluso p/ ${currentQuote.deliveryLocation || 'Brasília'}.`}
-              onChange={(e) => setCurrentQuote(prev => ({ ...prev, shippingTerms: e.target.value }))}
+              onCommit={(val) => setCurrentQuote(prev => ({ ...prev, shippingTerms: val }))}
               className={`w-full border rounded-xl px-3 py-2 font-medium text-xs transition ${
                 !shouldDisplayShippingInProposal(currentQuote)
                   ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -5863,11 +5968,10 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                 </button>
               )}
             </div>
-            <textarea
+            <DebouncedTextarea
               rows={3}
               value={currentQuote.observations || currentQuote.notes || ''}
-              onChange={(e) => {
-                const val = e.target.value;
+              onCommit={(val) => {
                 setCurrentQuote(prev => ({
                   ...prev,
                   observations: val,

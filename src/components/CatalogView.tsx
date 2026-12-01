@@ -111,6 +111,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   quotes
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = React.useDeferredValue(searchTerm);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -295,7 +296,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, [products]);
 
   const filteredProducts = React.useMemo(() => {
-    const term = normalizeSearchText(searchTerm);
+    const term = normalizeSearchText(deferredSearchTerm);
     return products.filter(p => {
       const matchesSearch = !term ||
                             normalizeSearchText(p.name).includes(term) ||
@@ -305,7 +306,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       const matchesCat = selectedCategory === 'all' || p.category === selectedCategory;
       return matchesSearch && matchesCat;
     });
-  }, [products, searchTerm, selectedCategory]);
+  }, [products, deferredSearchTerm, selectedCategory]);
 
   const sortedProducts = React.useMemo(() => {
     const field = sortField || 'name';
@@ -1060,7 +1061,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                                 className="w-full h-full max-w-full max-h-full object-contain group-hover/cimg:scale-105 transition duration-200"
                                 onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
                               />
-                              <div className="absolute inset-0 bg-slate-900/50 opacity-0 group-hover/cimg:opacity-100 transition flex items-center justify-center text-white backdrop-blur-md">
+                              <div className="absolute inset-0 bg-slate-900/50 opacity-0 group-hover/cimg:opacity-100 transition flex items-center justify-center text-white">
                                 <ZoomIn className="w-3 h-3 text-white drop-shadow-sm" />
                               </div>
                             </div>

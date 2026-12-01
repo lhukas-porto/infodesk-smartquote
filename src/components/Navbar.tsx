@@ -40,7 +40,7 @@ interface NavbarProps {
   onNavigateToBuilder?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
+export const Navbar: React.FC<NavbarProps> = React.memo(({
   activeTab,
   setActiveTab,
   unreadCount,
@@ -626,5 +626,5 @@ export const Navbar: React.FC<NavbarProps> = ({
     <div className="h-16 shrink-0 no-print" aria-hidden="true" />
   </>
   );
-};
+});
 

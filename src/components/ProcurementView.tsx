@@ -1,5 +1,5 @@
 import { reportError } from '../services/errorReporter';
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useDeferredValue } from 'react';
 import { 
   ShoppingCart, 
   Search, 
@@ -160,6 +160,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('all');
   const [selectedSupplier, setSelectedSupplier] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   // Ordenação por Data ('desc' = Mais Recentes, 'asc' = Mais Antigos, 'none' = Original)
   const [dateSortOrder, setDateSortOrder] = useState<'desc' | 'asc' | 'none'>(() => {
@@ -1109,8 +1110,8 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       }
 
       // 5. Busca textual unificada
-      if (searchTerm.trim()) {
-        const query = searchTerm.toLowerCase();
+      if (deferredSearchTerm.trim()) {
+        const query = deferredSearchTerm.toLowerCase();
         const matchName = (item.name || '').toLowerCase().includes(query);
         const matchClient = (item.clientCompany || '').toLowerCase().includes(query);
         const matchCode = (item.quoteCode || '').toLowerCase().includes(query);
@@ -1135,7 +1136,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     selectedSupplier, 
     periodPreset, 
     periodDateRange, 
-    searchTerm
+    deferredSearchTerm
   ]);
 
   // Separação garantida por status dentro do contexto atual

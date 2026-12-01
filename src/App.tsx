@@ -395,17 +395,24 @@ export const App: React.FC = () => {
     }
   }, [quotes]);
 
-  // APRENDIZADO CONTÍNUO DE FORNECEDORES E TAXAS DE DÓLAR: Aprende e memoriza fornecedores e acréscimos de dólar do histórico
+  // APRENDIZADO CONTÍNUO DE FORNECEDORES E TAXAS DE DÓLAR: Executa com debounce espaçado para nunca bloquear digitação
   useEffect(() => {
-    if (products && products.length > 0) {
+    if (!products || products.length === 0) return;
+    const t = setTimeout(() => {
       learnSuppliersFromProducts(products);
       learnDollarSurchargesFromProducts(products);
-    }
-    if (quotes && quotes.length > 0) {
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [products]);
+
+  useEffect(() => {
+    if (!quotes || quotes.length === 0) return;
+    const t = setTimeout(() => {
       learnSuppliersFromQuotes(quotes);
       learnDollarSurchargesFromQuotes(quotes);
-    }
-  }, [products, quotes]);
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [quotes]);
 
   // AUTO-CURA DE INTEGRIDADE: Recupera, blinda e persiste qualquer cotação histórica que tenha ficado sem itens
   useEffect(() => {
@@ -1297,40 +1304,55 @@ export const App: React.FC = () => {
   const quotesRef = useRef(quotes);
   quotesRef.current = quotes;
 
+  const isInitialStorageMountRef = useRef(true);
+
   useEffect(() => {
-    const t = setTimeout(() => saveProducts(products), 400);
+    if (isInitialStorageMountRef.current) return;
+    const t = setTimeout(() => saveProducts(products), 1200);
     return () => clearTimeout(t);
   }, [products]);
 
   useEffect(() => {
-    const t = setTimeout(() => saveEmails(emails, false), 400);
+    if (isInitialStorageMountRef.current) return;
+    const t = setTimeout(() => saveEmails(emails, false), 1200);
     return () => clearTimeout(t);
   }, [emails]);
 
   useEffect(() => {
-    const t = setTimeout(() => saveQuotes(quotes), 400);
+    if (isInitialStorageMountRef.current) {
+      isInitialStorageMountRef.current = false;
+      return;
+    }
+    const t = setTimeout(() => saveQuotes(quotes), 1200);
     return () => clearTimeout(t);
   }, [quotes]);
 
-  // Debounce suave de 400ms para salvar rascunho de tela e espelhar edições de cotações salvas/históricas em tempo real
+  // Debounce de 800ms para salvar rascunho de tela e espelhar edições em memória sem bloquear a thread de digitação
   useEffect(() => {
     const timer = setTimeout(() => {
       saveCurrentDraftQuote(currentQuote);
       if (currentQuote && currentQuote.items && currentQuote.items.length > 0) {
-        if (currentQuote.code) saveQuoteItemsBackup(currentQuote.code, currentQuote.items);
-        if (currentQuote.id) saveQuoteItemsBackup(currentQuote.id, currentQuote.items);
         setQuotes(prev => {
           const idx = prev.findIndex(q => isSameQuote(q, currentQuote));
           if (idx >= 0) {
+            const existing = prev[idx];
+            if (
+              existing.totalAmount === currentQuote.totalAmount &&
+              existing.items?.length === currentQuote.items?.length &&
+              existing.clientCompany === currentQuote.clientCompany &&
+              existing.status === currentQuote.status &&
+              existing.updatedAt === currentQuote.updatedAt
+            ) {
+              return prev;
+            }
             const next = [...prev];
-            next[idx] = { ...next[idx], ...currentQuote, updatedAt: new Date().toISOString() };
-            saveQuotes(next);
+            next[idx] = { ...existing, ...currentQuote, updatedAt: currentQuote.updatedAt || new Date().toISOString() };
             return next;
           }
           return prev;
         });
       }
-    }, 400);
+    }, 800);
     return () => clearTimeout(timer);
   }, [currentQuote]);
 
@@ -3264,6 +3286,53 @@ export const App: React.FC = () => {
     notifySync(`✅ Cotação "${quote.code}" recuperada da nuvem e adicionada ao histórico!`, 'success');
   }, [notifySync]);
 
+  const unreadEmailsCount = useMemo(() => emails.filter(e => e.unread).length, [emails]);
+  const handleOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
+  const handleCloseSettings = useCallback(() => setIsSettingsOpen(false), []);
+  const handleCloseEmailModal = useCallback(() => setIsEmailModalOpen(false), []);
+  const handleCloseCommandBar = useCallback(() => setIsCommandBarOpen(false), []);
+  const handleOpenClientsTab = useCallback(() => setActiveTab('clients'), [setActiveTab]);
+  const handleOpenWebSearchFromNav = useCallback(() => {
+    if (activeTabRef.current !== 'builder') {
+      setActiveTab('builder');
+      handleToggleScanner(true);
+    } else {
+      handleToggleScanner();
+    }
+  }, [setActiveTab]);
+  const handleOpenDraftsHistoryFromNav = useCallback(() => {
+    setHistoryStageFilter('draft');
+    setDraftsFilterTrigger(prev => prev + 1);
+    setActiveTab('history');
+  }, [setActiveTab]);
+  const handlePreviewFromBuilder = useCallback(() => {
+    setPreviewSourceTab('builder');
+    setActiveTab('preview');
+  }, [setActiveTab]);
+  const handleSendEmailFromBuilder = useCallback((logoUrl?: string) => {
+    setPreviewClientLogoUrl(logoUrl);
+    setIsEmailModalOpen(true);
+  }, []);
+  const handleOpenWebSearchFromBuilder = useCallback((query?: string, itemIdx?: number | null, existingItem?: Partial<QuoteItem>) => {
+    setWebSearchQuery(query || '');
+    setWebSearchTargetIndex(itemIdx !== undefined ? itemIdx : null);
+    setWebSearchExistingItem(existingItem || null);
+    const photos = existingItem?.imageUrl ? [existingItem.imageUrl] : [];
+    setScannerInitialPhotos(photos);
+    setScannerAutoStart(photos.length > 0);
+    setScannerTriggerKey(Date.now());
+    setActiveTab('websearch');
+  }, [setActiveTab]);
+  const handleSendToScannerFromBuilder = useCallback((itemsText: string, photos: string[]) => {
+    setWebSearchQuery(itemsText);
+    setWebSearchTargetIndex(null);
+    setWebSearchExistingItem(null);
+    setScannerInitialPhotos(photos);
+    setScannerAutoStart(photos.length > 0);
+    setScannerTriggerKey(Date.now());
+    setActiveTab('websearch');
+  }, [setActiveTab]);
+
   if (isCheckingAuth) {
     return (
       <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
@@ -3286,30 +3355,19 @@ export const App: React.FC = () => {
         <Navbar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
-          unreadCount={emails.filter(e => e.unread).length}
-          openSettings={() => setIsSettingsOpen(true)}
+          unreadCount={unreadEmailsCount}
+          openSettings={handleOpenSettings}
           authenticatedUserEmail={authenticatedUserEmail}
           onLogout={handleLogout}
-          openWebSearch={() => {
-            if (activeTab !== 'builder') {
-              setActiveTab('builder');
-              handleToggleScanner(true);
-            } else {
-              handleToggleScanner();
-            }
-          }}
+          openWebSearch={handleOpenWebSearchFromNav}
           isScannerOpen={isScannerOpen}
-          openClientsModal={() => setActiveTab('clients')}
+          openClientsModal={handleOpenClientsTab}
           settings={settings}
           onNewQuote={handleNewQuote}
           analysesCount={manualAnalyses.length}
           draftsCount={draftQuotesCount}
           pendingPurchasesCount={pendingPurchasesCount}
-          onOpenDraftsHistory={() => {
-            setHistoryStageFilter('draft');
-            setDraftsFilterTrigger(prev => prev + 1);
-            setActiveTab('history');
-          }}
+          onOpenDraftsHistory={handleOpenDraftsHistoryFromNav}
           onNavigateToBuilder={handleNavigateToBuilder}
         />
       </div>
@@ -3371,35 +3429,12 @@ export const App: React.FC = () => {
             onSaveCompanies={handleSaveCompanies}
             onDeleteCompany={handleDeleteCompany}
             onDeleteContact={handleDeleteContact}
-            onPreview={() => {
-              setPreviewSourceTab('builder');
-              setActiveTab('preview');
-            }}
+            onPreview={handlePreviewFromBuilder}
             onSave={handleSaveQuote}
             onSaveAsNewQuote={handleSaveAsNewQuote}
-            onSendEmail={(logoUrl) => {
-              setPreviewClientLogoUrl(logoUrl);
-              setIsEmailModalOpen(true);
-            }}
-            onOpenWebSearch={(query?: string, itemIdx?: number | null, existingItem?: Partial<QuoteItem>) => {
-              setWebSearchQuery(query || '');
-              setWebSearchTargetIndex(itemIdx !== undefined ? itemIdx : null);
-              setWebSearchExistingItem(existingItem || null);
-              const photos = existingItem?.imageUrl ? [existingItem.imageUrl] : [];
-              setScannerInitialPhotos(photos);
-              setScannerAutoStart(photos.length > 0);
-              setScannerTriggerKey(Date.now());
-              setActiveTab('websearch');
-            }}
-            onSendToScanner={(itemsText: string, photos: string[]) => {
-              setWebSearchQuery(itemsText);
-              setWebSearchTargetIndex(null);
-              setWebSearchExistingItem(null);
-              setScannerInitialPhotos(photos);
-              setScannerAutoStart(photos.length > 0);
-              setScannerTriggerKey(Date.now());
-              setActiveTab('websearch');
-            }}
+            onSendEmail={handleSendEmailFromBuilder}
+            onOpenWebSearch={handleOpenWebSearchFromBuilder}
+            onSendToScanner={handleSendToScannerFromBuilder}
             onSaveToCatalog={handleSaveProductToCatalog}
             onUpdateSettings={handleSaveSettings}
             onNewQuote={handleNewQuote}
@@ -3592,58 +3627,64 @@ export const App: React.FC = () => {
         </React.Suspense>
       </main>
 
-      <EmailSendModal
-        isOpen={isEmailModalOpen}
-        onClose={() => setIsEmailModalOpen(false)}
-        quote={currentQuote}
-        settings={settings}
-        onConfirmSend={handleConfirmSendEmail}
-        connectedUserEmail={connectedUserEmail}
-        onSwitchAccount={handleSwitchGoogleAccount}
-        initialClientLogoUrl={previewClientLogoUrl}
-      />
+      {isEmailModalOpen && (
+        <EmailSendModal
+          isOpen={isEmailModalOpen}
+          onClose={handleCloseEmailModal}
+          quote={currentQuote}
+          settings={settings}
+          onConfirmSend={handleConfirmSendEmail}
+          connectedUserEmail={connectedUserEmail}
+          onSwitchAccount={handleSwitchGoogleAccount}
+          initialClientLogoUrl={previewClientLogoUrl}
+        />
+      )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        settings={settings}
-        onSaveSettings={handleSaveSettings}
-        products={products}
-        onProductsUpdated={setProducts}
-      />
+      {isSettingsOpen && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={handleCloseSettings}
+          settings={settings}
+          onSaveSettings={handleSaveSettings}
+          products={products}
+          onProductsUpdated={setProducts}
+        />
+      )}
 
-      <GlobalCommandBarModal
-        isOpen={isCommandBarOpen}
-        onClose={() => setIsCommandBarOpen(false)}
-        quotes={quotes}
-        products={products}
-        clientCompanies={clientCompanies}
-        onSelectQuote={async (q) => {
-          const matched = quotes.find(item => item.id === q.id || item.code === q.code);
-          const itemsToUse = await resolveQuoteItems(q, quotes);
-          const fullQuote = { ...matched, ...q, items: itemsToUse };
-          setCurrentQuote(fullQuote);
-          saveCurrentDraftQuote(fullQuote);
-          setActiveTab('builder');
-        }}
-        onSelectProduct={() => {
-          setActiveTab('catalog');
-        }}
-        onSelectCompany={() => {
-          setActiveTab('clients');
-        }}
-        onNewQuote={handleNewQuote}
-        onNavigateTab={(tab) => {
-          if (tab === 'quote') {
+      {isCommandBarOpen && (
+        <GlobalCommandBarModal
+          isOpen={isCommandBarOpen}
+          onClose={handleCloseCommandBar}
+          quotes={quotes}
+          products={products}
+          clientCompanies={clientCompanies}
+          onSelectQuote={async (q) => {
+            const matched = quotes.find(item => item.id === q.id || item.code === q.code);
+            const itemsToUse = await resolveQuoteItems(q, quotes);
+            const fullQuote = { ...matched, ...q, items: itemsToUse };
+            setCurrentQuote(fullQuote);
+            saveCurrentDraftQuote(fullQuote);
             setActiveTab('builder');
-          } else if (tab === 'procurement') {
-            setActiveTab('purchases');
-          } else {
-            setActiveTab(tab as any);
-          }
-        }}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+          }}
+          onSelectProduct={() => {
+            setActiveTab('catalog');
+          }}
+          onSelectCompany={() => {
+            setActiveTab('clients');
+          }}
+          onNewQuote={handleNewQuote}
+          onNavigateTab={(tab) => {
+            if (tab === 'quote') {
+              setActiveTab('builder');
+            } else if (tab === 'procurement') {
+              setActiveTab('purchases');
+            } else {
+              setActiveTab(tab as any);
+            }
+          }}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
 
       {syncNotice && (
         <div 
