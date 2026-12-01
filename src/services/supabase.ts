@@ -1274,7 +1274,51 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
       const chunk = payloads.slice(i, i + BATCH_SIZE);
       const { error: batchErr } = await supabase.from('products').upsert(chunk, { onConflict: 'sku' });
       if (batchErr) {
-        reportError('Falha ao sincronizar lote de produtos no Supabase', batchErr, `Lote ${i / BATCH_SIZE + 1}`);
+        if (batchErr.code === '42P10' || String(batchErr.message || '').includes('ON CONFLICT')) {
+          // Fallback resiliente quando a tabela products no banco não possui UNIQUE constraint em sku:
+          // Resolve IDs existentes por sku e executa update por PK (id) + insert para novos registros.
+          const skus = chunk.map(c => c.sku).filter(Boolean);
+          const { data: existingRows, error: lookupErr } = await supabase
+            .from('products')
+            .select('id, sku')
+            .in('sku', skus);
+
+          if (lookupErr) {
+            reportError('Falha ao consultar SKUs existentes no Supabase', lookupErr, `Lote ${i / BATCH_SIZE + 1}`);
+            continue;
+          }
+
+          const skuToId = new Map<string, string>();
+          (existingRows || []).forEach((r: any) => {
+            if (r?.sku && r?.id) skuToId.set(String(r.sku).trim().toLowerCase(), r.id);
+          });
+
+          const toUpdate: any[] = [];
+          const toInsert: any[] = [];
+          chunk.forEach(item => {
+            const existingId = skuToId.get(String(item.sku || '').trim().toLowerCase());
+            if (existingId) {
+              toUpdate.push({ ...item, id: existingId });
+            } else {
+              toInsert.push(item);
+            }
+          });
+
+          if (toUpdate.length > 0) {
+            const { error: updErr } = await supabase.from('products').upsert(toUpdate, { onConflict: 'id' });
+            if (updErr) {
+              reportError('Falha ao atualizar lote de produtos no Supabase', updErr, `Lote ${i / BATCH_SIZE + 1}`);
+            }
+          }
+          if (toInsert.length > 0) {
+            const { error: insErr } = await supabase.from('products').insert(toInsert);
+            if (insErr) {
+              reportError('Falha ao inserir novos produtos no Supabase', insErr, `Lote ${i / BATCH_SIZE + 1}`);
+            }
+          }
+        } else {
+          reportError('Falha ao sincronizar lote de produtos no Supabase', batchErr, `Lote ${i / BATCH_SIZE + 1}`);
+        }
       }
     }
   } catch (err) {
