@@ -76,19 +76,19 @@ export const QuotePreview: React.FC<QuotePreviewProps> = ({
   const clientLogoCandidates = React.useMemo(() => {
     const list: string[] = [];
 
-    // 1. Se a proposta já possui uma logoUrl definida explicitamente
-    if (quote.clientLogoUrl && quote.clientLogoUrl.trim()) {
-      list.push(quote.clientLogoUrl.trim());
-    }
-
-    // 2. Busca cadastro da empresa vinculada no banco de clientes
+    // 1. Prioriza o ícone oficial salvo no cadastro da empresa (para refletir alterações imediatas em todas as propostas)
     const registered = findMatchingClientCompany(quote.clientCompany);
     if (registered?.logoUrl && registered.logoUrl.trim()) {
       list.push(registered.logoUrl.trim());
     }
 
+    // 2. Fallback para logoUrl salva na proposta
+    if (quote.clientLogoUrl && quote.clientLogoUrl.trim()) {
+      list.push(quote.clientLogoUrl.trim());
+    }
+
     const effectiveWebsite = registered?.website;
-    const effectiveLogoUrl = quote.clientLogoUrl || registered?.logoUrl;
+    const effectiveLogoUrl = registered?.logoUrl || quote.clientLogoUrl;
     const effectiveContacts = (registered?.contacts && registered.contacts.length > 0)
       ? registered.contacts
       : (quote.clientEmail ? [{ id: 'quote-ct', name: quote.contactPerson || '', email: quote.clientEmail, phone: quote.clientPhone || '' }] : []);

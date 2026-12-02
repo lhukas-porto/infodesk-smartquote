@@ -1228,10 +1228,13 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
   }, [clientCompanies, cleanCompName]);
 
   const effectiveClientLogo = useMemo(() => {
+    if (matchedCompany?.logoUrl && matchedCompany.logoUrl.trim()) {
+      return matchedCompany.logoUrl.trim();
+    }
     if (currentQuote.clientLogoUrl) return currentQuote.clientLogoUrl;
     if (matchedCompany) {
       const cands = resolveCompanyCandidates(matchedCompany);
-      return matchedCompany.logoUrl || (cands && cands.length > 0 ? cands[0] : null);
+      return cands && cands.length > 0 ? cands[0] : null;
     }
     if (currentQuote.clientCompany) {
       const cands = resolveCompanyCandidates({ name: currentQuote.clientCompany });
