@@ -2539,7 +2539,8 @@ export const saveProcurementSplit = (
     part1Revenue?: number;
     part2Cost?: number;
     part2Revenue?: number;
-  }
+  },
+  targetPartId?: string
 ): boolean => {
   if (!originalItemId || originalQuantity <= 1) return false;
   const firstQty = Math.floor(firstPartQty);
@@ -2548,29 +2549,81 @@ export const saveProcurementSplit = (
 
   try {
     const current = getProcurementSplits();
-    current[originalItemId] = {
-      originalItemId,
-      originalQuantity,
-      parts: [
-        { 
-          id: `${originalItemId}_split_1`, 
-          quantity: firstQty, 
-          batchNumber: 1,
-          quotedCostPrice: customPartsData?.part1Cost !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Cost / firstQty).toFixed(2)) : undefined) : undefined,
-          quotedTotalPrice: customPartsData?.part1Revenue !== undefined ? Number(customPartsData.part1Revenue.toFixed(2)) : undefined,
-          quotedUnitPrice: customPartsData?.part1Revenue !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Revenue / firstQty).toFixed(2)) : undefined) : undefined
-        },
-        { 
-          id: `${originalItemId}_split_2`, 
-          quantity: secondQty, 
-          batchNumber: 2,
-          quotedCostPrice: customPartsData?.part2Cost !== undefined ? (secondQty > 0 ? Number((customPartsData.part2Cost / secondQty).toFixed(2)) : undefined) : undefined,
-          quotedTotalPrice: customPartsData?.part2Revenue !== undefined ? Number(customPartsData.part2Revenue.toFixed(2)) : undefined,
-          quotedUnitPrice: customPartsData?.part2Revenue !== undefined ? (secondQty > 0 ? Number((customPartsData.part2Revenue / secondQty).toFixed(2)) : undefined) : undefined
-        }
-      ],
-      createdAt: new Date().toISOString()
-    };
+    const existing = current[originalItemId];
+
+    if (targetPartId && existing && Array.isArray(existing.parts) && existing.parts.length > 0) {
+      const targetIdx = existing.parts.findIndex(p => p.id === targetPartId);
+      if (targetIdx === -1) return false;
+
+      const targetPart = existing.parts[targetIdx];
+      if (targetPart.quantity <= 1 || firstQty >= targetPart.quantity) return false;
+      const remainingQty = targetPart.quantity - firstQty;
+
+      // Gera sufixos únicos para nunca colidir com lotes já existentes ou já comprados
+      let maxSuffix = existing.parts.reduce((max, p) => {
+        const match = p.id.match(/_split_(\d+)$/);
+        const num = match ? parseInt(match[1], 10) : 0;
+        return num > max ? num : max;
+      }, existing.parts.length);
+
+      const newPart1: ProcurementSplitPart = {
+        id: `${originalItemId}_split_${++maxSuffix}`,
+        quantity: firstQty,
+        batchNumber: 0,
+        quotedCostPrice: customPartsData?.part1Cost !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Cost / firstQty).toFixed(2)) : undefined) : targetPart.quotedCostPrice,
+        quotedTotalPrice: customPartsData?.part1Revenue !== undefined ? Number(customPartsData.part1Revenue.toFixed(2)) : undefined,
+        quotedUnitPrice: customPartsData?.part1Revenue !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Revenue / firstQty).toFixed(2)) : undefined) : targetPart.quotedUnitPrice
+      };
+
+      const newPart2: ProcurementSplitPart = {
+        id: `${originalItemId}_split_${++maxSuffix}`,
+        quantity: remainingQty,
+        batchNumber: 0,
+        quotedCostPrice: customPartsData?.part2Cost !== undefined ? (remainingQty > 0 ? Number((customPartsData.part2Cost / remainingQty).toFixed(2)) : undefined) : targetPart.quotedCostPrice,
+        quotedTotalPrice: customPartsData?.part2Revenue !== undefined ? Number(customPartsData.part2Revenue.toFixed(2)) : undefined,
+        quotedUnitPrice: customPartsData?.part2Revenue !== undefined ? (remainingQty > 0 ? Number((customPartsData.part2Revenue / remainingQty).toFixed(2)) : undefined) : targetPart.quotedUnitPrice
+      };
+
+      const updatedParts = [
+        ...existing.parts.slice(0, targetIdx),
+        newPart1,
+        newPart2,
+        ...existing.parts.slice(targetIdx + 1)
+      ].map((part, idx) => ({
+        ...part,
+        batchNumber: idx + 1
+      }));
+
+      current[originalItemId] = {
+        ...existing,
+        parts: updatedParts
+      };
+    } else {
+      current[originalItemId] = {
+        originalItemId,
+        originalQuantity,
+        parts: [
+          {
+            id: `${originalItemId}_split_1`,
+            quantity: firstQty,
+            batchNumber: 1,
+            quotedCostPrice: customPartsData?.part1Cost !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Cost / firstQty).toFixed(2)) : undefined) : undefined,
+            quotedTotalPrice: customPartsData?.part1Revenue !== undefined ? Number(customPartsData.part1Revenue.toFixed(2)) : undefined,
+            quotedUnitPrice: customPartsData?.part1Revenue !== undefined ? (firstQty > 0 ? Number((customPartsData.part1Revenue / firstQty).toFixed(2)) : undefined) : undefined
+          },
+          {
+            id: `${originalItemId}_split_2`,
+            quantity: secondQty,
+            batchNumber: 2,
+            quotedCostPrice: customPartsData?.part2Cost !== undefined ? (secondQty > 0 ? Number((customPartsData.part2Cost / secondQty).toFixed(2)) : undefined) : undefined,
+            quotedTotalPrice: customPartsData?.part2Revenue !== undefined ? Number(customPartsData.part2Revenue.toFixed(2)) : undefined,
+            quotedUnitPrice: customPartsData?.part2Revenue !== undefined ? (secondQty > 0 ? Number((customPartsData.part2Revenue / secondQty).toFixed(2)) : undefined) : undefined
+          }
+        ],
+        createdAt: new Date().toISOString()
+      };
+    }
+
     localStorage.setItem(PROCUREMENT_SPLITS_KEY, JSON.stringify(current));
     window.dispatchEvent(new CustomEvent('infodesk_procurement_splits_changed'));
     return true;
