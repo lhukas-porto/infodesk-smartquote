@@ -2747,25 +2747,32 @@ export const App: React.FC = () => {
     setActiveTab('history');
   };
 
-  const handleAddWebSearchItemToQuote = (item: Partial<QuoteItem>) => {
-    if (currentQuote.items.length > 0) {
-      const defaultSettingsMarkup = settings.defaultMarkupPercent ?? 23.5;
-      const quoteGlobalMarkup = currentQuote.globalMarkupPercent;
+  const buildQuoteItemsFromPartial = (
+    itemsToBuild: Partial<QuoteItem>[],
+    startItemNumber: number,
+    quoteGlobalMarkup?: number,
+    quoteGlobalTax?: number,
+    quoteGlobalShipping?: number
+  ): QuoteItem[] => {
+    const defaultSettingsMarkup = settings.defaultMarkupPercent ?? 23.5;
+    const tax = (quoteGlobalTax !== undefined && quoteGlobalTax > 0)
+      ? quoteGlobalTax
+      : (settings.defaultTaxPercent || 9.1);
+    const shipping = (quoteGlobalShipping !== undefined && quoteGlobalShipping > 0)
+      ? quoteGlobalShipping
+      : (settings.defaultShippingCost || 0);
+    const activeMarkup = (quoteGlobalMarkup !== undefined && quoteGlobalMarkup > 0)
+      ? quoteGlobalMarkup
+      : defaultSettingsMarkup;
+    const batchTs = Date.now();
+
+    return itemsToBuild.map((item, idx) => {
       const cost = item.costPrice || 0;
       const tieredMarkup = getScannerTieredMarkup(cost);
-      const activeMarkup = (quoteGlobalMarkup !== undefined && quoteGlobalMarkup > 0) 
-        ? quoteGlobalMarkup 
-        : defaultSettingsMarkup;
-      const markup = (item.markupPercent !== undefined && item.markupPercent > 0) 
-        ? item.markupPercent 
+      const markup = (item.markupPercent !== undefined && item.markupPercent > 0)
+        ? item.markupPercent
         : (cost > 0 ? tieredMarkup : activeMarkup);
-      const tax = (currentQuote.globalTaxPercent !== undefined && currentQuote.globalTaxPercent > 0)
-        ? currentQuote.globalTaxPercent
-        : (settings.defaultTaxPercent || 9.1);
-      const shipping = (currentQuote.globalShipping !== undefined && currentQuote.globalShipping > 0)
-        ? currentQuote.globalShipping
-        : (settings.defaultShippingCost || 0);
-      const unitPrice = cost > 0 
+      const unitPrice = cost > 0
         ? calculateCommercialUnitPrice(cost, shipping, markup, tax)
         : (item.unitPrice || 0);
       const qty = item.quantity || 1;
@@ -2777,10 +2784,11 @@ export const App: React.FC = () => {
         item.sourceUrl
       );
 
-      const newItem: QuoteItem = {
-        id: `item-${Date.now()}`,
+      return {
+        id: `item-${batchTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
         productId: item.productId,
-        itemNumber: currentQuote.items.length + 1,
+        category: item.category,
+        itemNumber: startItemNumber + idx,
         name: item.name || '',
         description: item.description || '',
         partNumber: item.partNumber || '',
@@ -2800,8 +2808,56 @@ export const App: React.FC = () => {
         sourceUrl: reconciled.sourceUrl,
         supplier: reconciled.supplier
       };
+    });
+  };
 
-      const updatedItems = [...currentQuote.items, newItem];
+  const handleAddMultipleWebSearchItemsToQuote = (itemsToAppend: Partial<QuoteItem>[]) => {
+    if (!itemsToAppend || itemsToAppend.length === 0) return;
+
+    if (currentQuote.items.length === 0) {
+      handleStartNewQuoteWithItems(itemsToAppend);
+      return;
+    }
+
+    setCurrentQuote(prev => {
+      if (prev.items.length === 0) {
+        const newItems = buildQuoteItemsFromPartial(itemsToAppend, 1);
+        const tax = settings.defaultTaxPercent || 9.1;
+        let totalCost = 0;
+        let totalShipping = 0;
+        let totalAmount = 0;
+        let totalTaxes = 0;
+        newItems.forEach(i => {
+          const q = i.quantity || 1;
+          totalCost += i.costPrice * q;
+          totalShipping += (i.shippingCost || 0) * q;
+          totalAmount += i.totalPrice;
+          totalTaxes += i.totalPrice * ((i.taxPercent || tax) / 100);
+        });
+        const totalProfit = totalAmount - totalCost - totalShipping - totalTaxes;
+        const directCosts = totalCost + totalShipping;
+        const averageMargin = directCosts > 0 ? (totalProfit / directCosts) * 100 : (settings.defaultMarkupPercent ?? 23.5);
+        return {
+          ...prev,
+          items: newItems,
+          totalCost,
+          totalProfit,
+          totalAmount,
+          averageMargin
+        };
+      }
+
+      const appended = buildQuoteItemsFromPartial(
+        itemsToAppend,
+        prev.items.length + 1,
+        prev.globalMarkupPercent,
+        prev.globalTaxPercent,
+        prev.globalShipping
+      );
+      const updatedItems = [...prev.items, ...appended];
+      const tax = (prev.globalTaxPercent !== undefined && prev.globalTaxPercent > 0)
+        ? prev.globalTaxPercent
+        : (settings.defaultTaxPercent || 9.1);
       let totalCost = 0;
       let totalShipping = 0;
       let totalAmount = 0;
@@ -2809,33 +2865,30 @@ export const App: React.FC = () => {
 
       updatedItems.forEach(i => {
         const q = i.quantity || 1;
-        const itemCost = i.costPrice * q;
-        const itemShipping = (i.shippingCost || 0) * q;
-        const itemTotal = i.totalPrice;
-        const itemTax = itemTotal * ((i.taxPercent || tax) / 100);
-
-        totalCost += itemCost;
-        totalShipping += itemShipping;
-        totalAmount += itemTotal;
-        totalTaxes += itemTax;
+        totalCost += i.costPrice * q;
+        totalShipping += (i.shippingCost || 0) * q;
+        totalAmount += i.totalPrice;
+        totalTaxes += i.totalPrice * ((i.taxPercent || tax) / 100);
       });
 
       const totalProfit = totalAmount - totalCost - totalShipping - totalTaxes;
       const directCosts = totalCost + totalShipping;
-      const averageMargin = directCosts > 0 ? (totalProfit / directCosts) * 100 : markup;
+      const averageMargin = directCosts > 0 ? (totalProfit / directCosts) * 100 : (prev.globalMarkupPercent ?? settings.defaultMarkupPercent ?? 23.5);
 
-      setCurrentQuote(prev => ({
+      return {
         ...prev,
         items: updatedItems,
         totalCost,
         totalProfit,
         totalAmount,
         averageMargin
-      }));
-      setActiveTab('builder');
-    } else {
-      handleStartNewQuoteWithItems([item]);
-    }
+      };
+    });
+    setActiveTab('builder');
+  };
+
+  const handleAddWebSearchItemToQuote = (item: Partial<QuoteItem>) => {
+    handleAddMultipleWebSearchItemsToQuote([item]);
   };
 
   const handleStartNewQuoteWithItems = (itemsToAdd: Partial<QuoteItem>[]) => {
@@ -3661,6 +3714,7 @@ export const App: React.FC = () => {
             targetItemIndex={webSearchTargetIndex}
             existingItem={webSearchExistingItem}
             onAddToQuote={handleAddWebSearchItemToQuote}
+            onAddMultipleToQuote={handleAddMultipleWebSearchItemsToQuote}
             onStartNewQuoteWithItems={handleStartNewQuoteWithItems}
             onSaveToCatalog={handleSaveProductToCatalog}
             quoteItemsCount={currentQuote.items.length}

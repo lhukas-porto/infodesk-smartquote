@@ -214,8 +214,10 @@ function extractTechnicalSpecs(tokens: string[]): {
   voltage?: string;
   power?: string;
   ports?: string;
+  length?: string;
+  inches?: string;
 } {
-  const specs: { volume?: string; storage?: string; voltage?: string; power?: string; ports?: string } = {};
+  const specs: { volume?: string; storage?: string; voltage?: string; power?: string; ports?: string; length?: string; inches?: string } = {};
   for (const t of tokens) {
     if (/^\d+(?:\.\d+)?(ml|l)$/.test(t)) {
       specs.volume = t;
@@ -227,6 +229,10 @@ function extractTechnicalSpecs(tokens: string[]): {
       specs.power = t;
     } else if (/^\d+p$/.test(t)) {
       specs.ports = t;
+    } else if (/^\d+(?:\.\d+)?(m|cm|mm)$/.test(t)) {
+      specs.length = t;
+    } else if (/^\d+(?:\.\d+)?pol$/.test(t)) {
+      specs.inches = t;
     }
   }
   return specs;
@@ -361,12 +367,22 @@ export function findCatalogMatchDetails(
       }
     }
 
+    // Regra Eliminatória 1.5: Conflito de Part Number / Código do Fabricante
+    const catPn = cleanAlphanumericCode(catProd.partNumber || catProd.sku || '');
+    if (targetPn && catPn && targetPn.length >= 3 && catPn.length >= 3 && !isGenericCode(targetPn) && !isGenericCode(catPn)) {
+      if (targetPn !== catPn && !targetPn.includes(catPn) && !catPn.includes(targetPn)) {
+        continue;
+      }
+    }
+
     // Regra Eliminatória 2: Conflito de Especificação Crítica
     let hasSpecConflict = false;
     if (targetSpecs.volume && catSpecs.volume && targetSpecs.volume !== catSpecs.volume) hasSpecConflict = true;
     if (targetSpecs.storage && catSpecs.storage && targetSpecs.storage !== catSpecs.storage) hasSpecConflict = true;
     if (targetSpecs.ports && catSpecs.ports && targetSpecs.ports !== catSpecs.ports) hasSpecConflict = true;
     if (targetSpecs.power && catSpecs.power && targetSpecs.power !== catSpecs.power) hasSpecConflict = true;
+    if (targetSpecs.length && catSpecs.length && targetSpecs.length !== catSpecs.length) hasSpecConflict = true;
+    if (targetSpecs.inches && catSpecs.inches && targetSpecs.inches !== catSpecs.inches) hasSpecConflict = true;
     if (targetSpecs.voltage && catSpecs.voltage) {
       const isTargetBivolt = targetSpecs.voltage === 'bivolt';
       const isCatBivolt = catSpecs.voltage === 'bivolt';
@@ -439,6 +455,7 @@ export function findCatalogMatchDetails(
     // D. Cobertura de Tokens do Catálogo no Alvo (até 25 pts)
     const catNameTokens = tokenizeProductText(catProd.name);
     const sharedTokens = catNameTokens.filter(t => targetTokens.includes(t));
+    if (sharedTokens.length === 0) continue;
     const coverageRatio = catNameTokens.length > 0 ? (sharedTokens.length / catNameTokens.length) : 0;
     
     score += Math.round(coverageRatio * 25);
@@ -561,6 +578,7 @@ interface PriceScannerViewProps {
   defaultShippingCost?: number;
   activeQuoteGlobalMarkup?: number;
   onAddToQuote: (item: Partial<QuoteItem>) => void;
+  onAddMultipleToQuote?: (items: Partial<QuoteItem>[]) => void;
   onStartNewQuoteWithItems?: (items: Partial<QuoteItem>[]) => void;
   onSaveToCatalog: (prod: Product) => void;
   onNavigateToQuote?: () => void;
@@ -584,6 +602,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
   defaultShippingCost,
   activeQuoteGlobalMarkup,
   onAddToQuote,
+  onAddMultipleToQuote,
   onStartNewQuoteWithItems,
   onSaveToCatalog,
   onNavigateToQuote,
@@ -1079,7 +1098,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         ? `Item substituído pelo produto "${existingCatalogProd?.name}" do catálogo!`
         : `Item "${discovered.standardizedName}" inserido na cotação!`);
       onNavigateToQuote?.();
-    } else if (onStartNewQuoteWithItems) {
+    } else if (quoteItemsCount === 0 && onStartNewQuoteWithItems) {
       onStartNewQuoteWithItems(itemsToAdd);
       showToast(itemsToAdd.length > 1
         ? `${itemsToAdd.length} opções inseridas no orçamento (Catálogo + Descoberta IA)!`
@@ -1088,7 +1107,11 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         : `Novo orçamento criado com "${discovered.standardizedName}"!`);
       onNavigateToQuote?.();
     } else {
-      itemsToAdd.forEach(item => onAddToQuote(item));
+      if (onAddMultipleToQuote) {
+        onAddMultipleToQuote(itemsToAdd);
+      } else {
+        itemsToAdd.forEach(item => onAddToQuote(item));
+      }
       showToast(itemsToAdd.length > 1
         ? `${itemsToAdd.length} itens inseridos na cotação (Catálogo + Descoberta IA)!`
         : modes.includes('catalog')
@@ -1128,7 +1151,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
   const handleAddSingleDiscoveredToQuote = (prod: DiscoveredProduct) => {
     // Cruzar com catálogo existente para verificar se "teoricamente" tem no catálogo
     const catalogMatch = findCatalogMatchDetails(prod, products);
-    const existingInCatalog = catalogMatch && catalogMatch.score >= 50 ? catalogMatch.product : null;
+    const existingInCatalog = catalogMatch && catalogMatch.score >= 70 ? catalogMatch.product : null;
 
     if (existingInCatalog && catalogMatch) {
       const choice = getItemChoice(prod.id);
@@ -1225,10 +1248,15 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
     if (discoveredProducts.length === 0) return;
 
     const itemsData: Partial<QuoteItem>[] = [];
+    const usedCatalogIds = new Set<string>();
 
     discoveredProducts.forEach(prod => {
       const catalogMatch = findCatalogMatchDetails(prod, products);
-      const existingInCatalog = catalogMatch && catalogMatch.score >= 50 ? catalogMatch.product : null;
+      const matchedCandidate = catalogMatch && catalogMatch.score >= 70 ? catalogMatch.product : null;
+      const existingInCatalog = (matchedCandidate && !usedCatalogIds.has(matchedCandidate.id)) ? matchedCandidate : null;
+      if (existingInCatalog) {
+        usedCatalogIds.add(existingInCatalog.id);
+      }
 
       if (existingInCatalog) {
         const choice = getItemChoice(prod.id);
@@ -1358,12 +1386,16 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
 
     if (itemsData.length === 0) return;
 
-    if (onStartNewQuoteWithItems) {
+    if (quoteItemsCount === 0 && onStartNewQuoteWithItems) {
       onStartNewQuoteWithItems(itemsData);
       showToast(`Novo orçamento criado com ${itemsData.length} produto(s)!`);
       onNavigateToQuote?.();
     } else {
-      itemsData.forEach(item => onAddToQuote(item));
+      if (onAddMultipleToQuote) {
+        onAddMultipleToQuote(itemsData);
+      } else {
+        itemsData.forEach(item => onAddToQuote(item));
+      }
       showToast(`${itemsData.length} produto(s) inserido(s) na sua cotação conforme suas seleções!`);
       onNavigateToQuote?.();
     }
@@ -1392,9 +1424,14 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
     const selected = batchResults.filter(r => selectedResultIds.has(r.id));
     if (selected.length === 0) return;
 
+    const usedCatalogIds = new Set<string>();
     const itemsToAdd: Partial<QuoteItem>[] = selected.map(item => {
       const catalogMatch = findCatalogMatchDetails(item, products);
-      const existingInCatalog = catalogMatch && catalogMatch.score >= 60 ? catalogMatch.product : null;
+      const matchedCandidate = catalogMatch && catalogMatch.score >= 75 ? catalogMatch.product : null;
+      const existingInCatalog = (matchedCandidate && !usedCatalogIds.has(matchedCandidate.id)) ? matchedCandidate : null;
+      if (existingInCatalog) {
+        usedCatalogIds.add(existingInCatalog.id);
+      }
 
       if (existingInCatalog) {
         // REGRA DO LUCAS: Quando achar no catálogo, usa EXATAMENTE o produto já existente no catálogo
@@ -1470,12 +1507,16 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
       };
     });
 
-    if (onStartNewQuoteWithItems) {
+    if (quoteItemsCount === 0 && onStartNewQuoteWithItems) {
       onStartNewQuoteWithItems(itemsToAdd);
       showToast(`Novo orçamento criado com ${itemsToAdd.length} item(ns)! As especificações oficiais serão geradas ao salvar.`);
       onNavigateToQuote?.();
     } else {
-      itemsToAdd.forEach(item => onAddToQuote(item));
+      if (onAddMultipleToQuote) {
+        onAddMultipleToQuote(itemsToAdd);
+      } else {
+        itemsToAdd.forEach(item => onAddToQuote(item));
+      }
       showToast(`${selected.length} item(ns) adicionado(s) à cotação! As especificações oficiais serão geradas ao salvar.`);
       onNavigateToQuote?.();
     }
@@ -1484,7 +1525,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
   // Inserir item único da Fase 2 na cotação
   const handleAddSingleBatchResultToQuote = (item: ScannedPriceResult) => {
     const catalogMatch = findCatalogMatchDetails(item, products);
-    const existingInCatalog = catalogMatch && catalogMatch.score >= 60 ? catalogMatch.product : null;
+    const existingInCatalog = catalogMatch && catalogMatch.score >= 75 ? catalogMatch.product : null;
 
     let itemData: Partial<QuoteItem>;
 
@@ -1567,7 +1608,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         ? `Item substituído pelo produto "${existingInCatalog.name}" do catálogo!`
         : 'Item atualizado na cotação! A especificação oficial será gerada ao salvar.');
       onNavigateToQuote?.();
-    } else if (onStartNewQuoteWithItems) {
+    } else if (quoteItemsCount === 0 && onStartNewQuoteWithItems) {
       onStartNewQuoteWithItems([itemData]);
       showToast(existingInCatalog 
         ? `Novo orçamento criado com o item "${existingInCatalog.name}" do catálogo!`
