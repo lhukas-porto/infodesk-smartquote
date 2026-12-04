@@ -908,6 +908,14 @@ export const App: React.FC = () => {
                   ? Number(locIt.totalPrice)
                   : (Number(remIt.totalPrice) > 0 ? Number(remIt.totalPrice) : (Number(locIt?.totalPrice) || 0));
 
+                const resolvedItemDollarPrice = (isLocalAuthoritative && locIt && Number(locIt.dollarPrice) > 0)
+                  ? Number(locIt.dollarPrice)
+                  : (Number(remIt.dollarPrice) > 0 ? Number(remIt.dollarPrice) : (Number(locIt?.dollarPrice) > 0 ? Number(locIt?.dollarPrice) : undefined));
+
+                const resolvedItemDollarSurcharge = (isLocalAuthoritative && locIt && Number(locIt.dollarSurchargePercent) > 0)
+                  ? Number(locIt.dollarSurchargePercent)
+                  : (Number(remIt.dollarSurchargePercent) > 0 ? Number(remIt.dollarSurchargePercent) : (Number(locIt?.dollarSurchargePercent) > 0 ? Number(locIt?.dollarSurchargePercent) : undefined));
+
                 return {
                   ...remIt,
                   name: (isLocalAuthoritative && locIt?.name) ? locIt.name : remIt.name,
@@ -915,6 +923,8 @@ export const App: React.FC = () => {
                   partNumber: (isLocalAuthoritative && locIt?.partNumber?.trim()) ? locIt.partNumber : (remIt.partNumber || locIt?.partNumber || ''),
                   ncm: (isLocalAuthoritative && locIt?.ncm?.trim()) ? locIt.ncm : (remIt.ncm || locIt?.ncm || ''),
                   costPrice: resolvedItemCost,
+                  dollarPrice: resolvedItemDollarPrice,
+                  dollarSurchargePercent: resolvedItemDollarSurcharge,
                   unitPrice: resolvedItemUnitPrice,
                   totalPrice: resolvedItemTotalPrice,
                   markupPercent: (isLocalAuthoritative && locIt?.markupPercent !== undefined) ? locIt.markupPercent : remIt.markupPercent,
@@ -1948,6 +1958,8 @@ export const App: React.FC = () => {
           sku: (p.sku && p.sku.trim()) || existing.sku || '',
           partNumber: (p.partNumber && p.partNumber.trim()) || existing.partNumber || '',
           costPrice: Number(p.costPrice) > 0 ? Number(p.costPrice) : (Number(existing.costPrice) || 0),
+          dollarPrice: (p.dollarPrice !== undefined && Number(p.dollarPrice) > 0) ? Number(p.dollarPrice) : existing.dollarPrice,
+          dollarSurchargePercent: (p.dollarSurchargePercent !== undefined && Number(p.dollarSurchargePercent) > 0) ? Number(p.dollarSurchargePercent) : existing.dollarSurchargePercent,
           sourceUrl: (p.sourceUrl && p.sourceUrl.trim()) ? p.sourceUrl.trim() : (existing.sourceUrl || ''),
           supplier: (p.supplier && p.supplier.trim()) || existing.supplier || '',
           imageUrl: resolvedImg,
@@ -2022,6 +2034,8 @@ export const App: React.FC = () => {
             showImage: updatedProduct.imageUrl ? true : it.showImage,
             sourceUrl: (updatedProduct.sourceUrl && updatedProduct.sourceUrl.trim()) ? updatedProduct.sourceUrl.trim() : it.sourceUrl,
             supplier: (updatedProduct.supplier && updatedProduct.supplier.trim()) ? updatedProduct.supplier.trim() : it.supplier,
+            dollarPrice: (updatedProduct.dollarPrice !== undefined && Number(updatedProduct.dollarPrice) > 0) ? Number(updatedProduct.dollarPrice) : it.dollarPrice,
+            dollarSurchargePercent: (updatedProduct.dollarSurchargePercent !== undefined && Number(updatedProduct.dollarSurchargePercent) > 0) ? Number(updatedProduct.dollarSurchargePercent) : it.dollarSurchargePercent,
             description: updatedProduct.description?.trim() ? updatedProduct.description : it.description
           };
         });
@@ -2062,6 +2076,8 @@ export const App: React.FC = () => {
           showImage: updatedProduct.imageUrl ? true : it.showImage,
           sourceUrl: (updatedProduct.sourceUrl && updatedProduct.sourceUrl.trim()) ? updatedProduct.sourceUrl.trim() : it.sourceUrl,
           supplier: (updatedProduct.supplier && updatedProduct.supplier.trim()) ? updatedProduct.supplier.trim() : it.supplier,
+          dollarPrice: (updatedProduct.dollarPrice !== undefined && Number(updatedProduct.dollarPrice) > 0) ? Number(updatedProduct.dollarPrice) : it.dollarPrice,
+          dollarSurchargePercent: (updatedProduct.dollarSurchargePercent !== undefined && Number(updatedProduct.dollarSurchargePercent) > 0) ? Number(updatedProduct.dollarSurchargePercent) : it.dollarSurchargePercent,
           description: updatedProduct.description?.trim() ? updatedProduct.description : it.description
         };
       });
@@ -2166,6 +2182,12 @@ export const App: React.FC = () => {
         const nextSource = cleanSourceUrl || existing.sourceUrl || '';
         const nextSupplier = cleanSupplier || existing.supplier || '';
         const nextCost = cleanCost > 0 ? cleanCost : (Number(existing.costPrice) || 0);
+        const nextDollarPrice = (item.dollarPrice !== undefined && Number(item.dollarPrice) > 0)
+          ? Number(item.dollarPrice)
+          : existing.dollarPrice;
+        const nextDollarSurcharge = (item.dollarSurchargePercent !== undefined && Number(item.dollarSurchargePercent) > 0)
+          ? Number(item.dollarSurchargePercent)
+          : existing.dollarSurchargePercent;
         const nextNcm = (item.ncm || '').trim() || existing.ncm || '';
         const nextPn = cleanPn || existing.partNumber || '';
 
@@ -2174,6 +2196,8 @@ export const App: React.FC = () => {
           (cleanSourceUrl && cleanSourceUrl !== existing.sourceUrl) ||
           (cleanSupplier && cleanSupplier !== existing.supplier) ||
           (cleanCost > 0 && cleanCost !== Number(existing.costPrice || 0)) ||
+          (nextDollarPrice && nextDollarPrice !== existing.dollarPrice) ||
+          (nextDollarSurcharge && nextDollarSurcharge !== existing.dollarSurchargePercent) ||
           (nextNcm && nextNcm !== existing.ncm) ||
           (nextPn && nextPn !== existing.partNumber);
 
@@ -2183,6 +2207,8 @@ export const App: React.FC = () => {
             partNumber: nextPn,
             ncm: nextNcm,
             costPrice: nextCost,
+            dollarPrice: nextDollarPrice,
+            dollarSurchargePercent: nextDollarSurcharge,
             supplier: nextSupplier,
             sourceUrl: nextSource,
             imageUrl: nextImg,
@@ -2204,6 +2230,8 @@ export const App: React.FC = () => {
           description: '',
           category: normalizeToOfficialCategory((item as any).category || 'Informática, Hardware & Periféricos'),
           costPrice: cleanCost,
+          dollarPrice: (item.dollarPrice !== undefined && Number(item.dollarPrice) > 0) ? Number(item.dollarPrice) : undefined,
+          dollarSurchargePercent: (item.dollarSurchargePercent !== undefined && Number(item.dollarSurchargePercent) > 0) ? Number(item.dollarSurchargePercent) : undefined,
           unit: item.unit || 'Un.',
           supplier: cleanSupplier,
           sourceUrl: cleanSourceUrl,

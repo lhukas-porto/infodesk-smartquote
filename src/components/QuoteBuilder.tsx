@@ -1834,6 +1834,8 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
       category: p.category || currentItem.category || '',
       unit: p.unit || currentItem.unit || 'Un.',
       costPrice: newCost,
+      dollarPrice: p.dollarPrice ?? currentItem.dollarPrice,
+      dollarSurchargePercent: p.dollarSurchargePercent ?? currentItem.dollarSurchargePercent,
       markupPercent: newMarkup,
       supplier: sanitizeSupplierName(p.supplier || currentItem.supplier),
       sourceUrl: p.sourceUrl || currentItem.sourceUrl || '',

@@ -740,6 +740,12 @@ export const deduplicateProductsList = (products: Product[]): Product[] => {
           : (loser.supplier || ''),
         category: chosenCategory,
         costPrice: Number(winner.costPrice) > 0 ? Number(winner.costPrice) : (Number(loser.costPrice) || 0),
+        dollarPrice: (winner.dollarPrice !== undefined && Number(winner.dollarPrice) > 0)
+          ? Number(winner.dollarPrice)
+          : ((loser.dollarPrice !== undefined && Number(loser.dollarPrice) > 0) ? Number(loser.dollarPrice) : undefined),
+        dollarSurchargePercent: (winner.dollarSurchargePercent !== undefined && Number(winner.dollarSurchargePercent) > 0)
+          ? Number(winner.dollarSurchargePercent)
+          : ((loser.dollarSurchargePercent !== undefined && Number(loser.dollarSurchargePercent) > 0) ? Number(loser.dollarSurchargePercent) : undefined),
         unit: winner.unit || loser.unit || 'Un.',
         stock: winner.stock !== undefined ? Number(winner.stock) : (loser.stock ?? 10),
         createdAt: chosenCreatedAt,
@@ -862,6 +868,13 @@ export const mergeRemoteProductsWithLocal = (remote: Product[], local: Product[]
       };
     }
 
+    const fallbackDollar = findProductDollarMetaInCache({
+      id: rp.id || localMatch.id,
+      sku: rp.sku || localMatch.sku,
+      partNumber: rp.partNumber || localMatch.partNumber,
+      name: rp.name || localMatch.name
+    });
+
     return {
       ...localMatch,
       ...rp,
@@ -870,6 +883,16 @@ export const mergeRemoteProductsWithLocal = (remote: Product[], local: Product[]
       sourceUrl: (rp.sourceUrl && rp.sourceUrl.trim()) ? rp.sourceUrl.trim() : (localMatch.sourceUrl || ''),
       supplier: (rp.supplier && rp.supplier.trim()) ? rp.supplier.trim() : (localMatch.supplier || ''),
       costPrice: Number(rp.costPrice) > 0 ? Number(rp.costPrice) : (Number(localMatch.costPrice) || 0),
+      dollarPrice: (rp.dollarPrice !== undefined && Number(rp.dollarPrice) > 0)
+        ? Number(rp.dollarPrice)
+        : ((localMatch.dollarPrice !== undefined && Number(localMatch.dollarPrice) > 0)
+            ? Number(localMatch.dollarPrice)
+            : fallbackDollar?.dollarPrice),
+      dollarSurchargePercent: (rp.dollarSurchargePercent !== undefined && Number(rp.dollarSurchargePercent) > 0)
+        ? Number(rp.dollarSurchargePercent)
+        : ((localMatch.dollarSurchargePercent !== undefined && Number(localMatch.dollarSurchargePercent) > 0)
+            ? Number(localMatch.dollarSurchargePercent)
+            : fallbackDollar?.dollarSurchargePercent),
       category: rp.category ? normalizeToOfficialCategory(rp.category) : (localMatch.category ? normalizeToOfficialCategory(localMatch.category) : 'Diversos & Sazonais')
     };
   });
@@ -982,11 +1005,21 @@ export const getProducts = (): Product[] => {
         return deduplicateProductsList(parsed)
           .filter(p => !isProductDeleted(p))
           .map(p => {
-            const cleanP: Product = { ...p, description: '' };
+            let cleanP: Product = { ...p, description: '' };
             if (!cleanP.imageUrl || !cleanP.imageUrl.trim()) {
               const cached = findProductImageInCache(cleanP.name, cleanP.partNumber, cleanP.sku);
               if (cached) {
-                return { ...cleanP, imageUrl: cached };
+                cleanP = { ...cleanP, imageUrl: cached };
+              }
+            }
+            if (!(cleanP.dollarPrice && cleanP.dollarPrice > 0)) {
+              const cachedDollar = findProductDollarMetaInCache(cleanP);
+              if (cachedDollar?.dollarPrice && cachedDollar.dollarPrice > 0) {
+                cleanP = {
+                  ...cleanP,
+                  dollarPrice: cachedDollar.dollarPrice,
+                  dollarSurchargePercent: cleanP.dollarSurchargePercent ?? cachedDollar.dollarSurchargePercent
+                };
               }
             }
             return cleanP;
@@ -1004,10 +1037,13 @@ export const saveProducts = (products: Product[]): void => {
     .filter(p => !isProductDeleted(p))
     .map(p => ({ ...p, description: '' }));
 
-  // Proteção preventiva de fotos: indexa todas no cache persistente
+  // Proteção preventiva de fotos e metadados de dólar: indexa nos caches persistentes
   deduped.forEach(p => {
     if (p.imageUrl && p.imageUrl.trim()) {
       saveProductImageToCache({ name: p.name, partNumber: p.partNumber, sku: p.sku }, p.imageUrl.trim());
+    }
+    if (p.dollarPrice !== undefined && Number(p.dollarPrice) > 0) {
+      saveProductDollarMetaToCache(p, Number(p.dollarPrice), p.dollarSurchargePercent);
     }
   });
 
@@ -1217,6 +1253,20 @@ export const getQuotes = (): Quote[] => {
                     hasFixedAny = true;
                     updatedIt = { ...updatedIt, showImage: true };
                   }
+                  if (updatedIt && !(updatedIt.dollarPrice && updatedIt.dollarPrice > 0)) {
+                    const cachedDollar = findProductDollarMetaInCache({
+                      id: updatedIt.productId,
+                      partNumber: updatedIt.partNumber,
+                      name: updatedIt.name
+                    });
+                    if (cachedDollar?.dollarPrice && cachedDollar.dollarPrice > 0) {
+                      updatedIt = {
+                        ...updatedIt,
+                        dollarPrice: cachedDollar.dollarPrice,
+                        dollarSurchargePercent: updatedIt.dollarSurchargePercent ?? cachedDollar.dollarSurchargePercent
+                      };
+                    }
+                  }
                   return updatedIt;
                 })
               };
@@ -1262,6 +1312,13 @@ export const saveQuotes = (quotes: Quote[]): void => {
           if (it.imageUrl && it.imageUrl.trim()) {
             // Usa onlyIfMissing=true para que orçamentos antigos no final da lista nunca sobrescrevam fotos novas no cache!
             saveProductImageToCache({ name: it.name, partNumber: it.partNumber }, it.imageUrl.trim(), true);
+          }
+          if (it.dollarPrice !== undefined && Number(it.dollarPrice) > 0) {
+            saveProductDollarMetaToCache(
+              { id: it.productId, partNumber: it.partNumber, name: it.name },
+              Number(it.dollarPrice),
+              it.dollarSurchargePercent
+            );
           }
           return {
             ...it,
@@ -3601,6 +3658,75 @@ export const permanentlyDeleteRecoveredCandidate = async (candidate: RecoveredCa
 export const permanentlyDeleteAllRecoveredCandidates = async (candidates: RecoveredCandidate[]): Promise<void> => {
   for (const cand of candidates) {
     await permanentlyDeleteRecoveredCandidate(cand);
+  }
+};
+
+// ==============================================================================
+// 23. CACHE PERSISTENTE DE ORIGEM EM DÓLAR (US$ + % ACRÉSCIMO)
+// ==============================================================================
+const PRODUCT_DOLLAR_META_KEY = 'infodesk_product_dollar_meta_v1';
+
+export interface ProductDollarMeta {
+  dollarPrice: number;
+  dollarSurchargePercent?: number;
+  updatedAt: string;
+}
+
+function buildDollarMetaKeys(prod: { id?: string; sku?: string; partNumber?: string; name?: string }): string[] {
+  const keys: string[] = [];
+  if (prod.id && String(prod.id).trim()) keys.push(`id:${String(prod.id).trim()}`);
+  const pn = (prod.partNumber || '').trim().toLowerCase();
+  if (pn && pn.length >= 3) keys.push(`pn:${pn}`);
+  const sku = (prod.sku || '').trim().toLowerCase();
+  if (sku && !sku.startsWith('inf-auto-')) keys.push(`sku:${sku}`);
+  const normName = normalizeSearchText(prod.name || '');
+  if (normName && normName.length >= 3) keys.push(`name:${normName}`);
+  return keys;
+}
+
+export const saveProductDollarMetaToCache = (
+  prod: { id?: string; sku?: string; partNumber?: string; name?: string },
+  dollarPrice?: number,
+  dollarSurchargePercent?: number
+): void => {
+  if (typeof localStorage === 'undefined' || !prod) return;
+  const priceNum = Number(dollarPrice);
+  if (!priceNum || priceNum <= 0) return;
+
+  try {
+    const raw = localStorage.getItem(PRODUCT_DOLLAR_META_KEY);
+    const map: Record<string, ProductDollarMeta> = raw ? JSON.parse(raw) : {};
+    const entry: ProductDollarMeta = {
+      dollarPrice: Number(priceNum.toFixed(4)),
+      dollarSurchargePercent: dollarSurchargePercent !== undefined && Number(dollarSurchargePercent) > 0
+        ? Number(dollarSurchargePercent)
+        : undefined,
+      updatedAt: new Date().toISOString()
+    };
+    const keys = buildDollarMetaKeys(prod);
+    if (keys.length === 0) return;
+    keys.forEach(k => { map[k] = entry; });
+    localStorage.setItem(PRODUCT_DOLLAR_META_KEY, JSON.stringify(map));
+  } catch { /* ignore */ }
+};
+
+export const findProductDollarMetaInCache = (
+  prod: { id?: string; sku?: string; partNumber?: string; name?: string }
+): ProductDollarMeta | null => {
+  if (typeof localStorage === 'undefined' || !prod) return null;
+  try {
+    const raw = localStorage.getItem(PRODUCT_DOLLAR_META_KEY);
+    if (!raw) return null;
+    const map: Record<string, ProductDollarMeta> = JSON.parse(raw);
+    const keys = buildDollarMetaKeys(prod);
+    for (const k of keys) {
+      if (map[k] && map[k].dollarPrice > 0) {
+        return map[k];
+      }
+    }
+    return null;
+  } catch {
+    return null;
   }
 };
 

@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { ClientCompany, ClientContact, CompanySettings, IncomingEmail, Product, Quote, QuoteItem } from '../types';
-import { deduplicateCompanyContacts, saveProductImageToCache, findProductImageInCache } from '../utils/storage';
+import { deduplicateCompanyContacts, saveProductImageToCache, findProductImageInCache, saveProductDollarMetaToCache, findProductDollarMetaInCache } from '../utils/storage';
 import { extractStoreNameFromUrl, normalizeSearchText, normalizeToOfficialCategory, formatProposalValidityText, normalizeQuoteCode } from '../utils/aiEmailParser';
 import { sanitizeToUuid, isValidUuid } from '../utils/uuidUtils';
 import { reportError } from './errorReporter';
@@ -14,6 +14,12 @@ const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE
 const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) 
   ? String(import.meta.env.VITE_SUPABASE_ANON_KEY).trim()
   : '';
+
+let dollarColumnsSupported = true;
+function isMissingDollarColumnError(err: any): boolean {
+  const msg = String(err?.message || err?.details || '');
+  return err?.code === 'PGRST204' && (msg.includes('dollar_price') || msg.includes('dollar_surcharge_percent'));
+}
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
@@ -273,6 +279,23 @@ export async function fetchQuotesFromSupabase(
         quantity: row.quantity,
         unit: row.unit || 'Un.',
         costPrice: Number(row.cost_price),
+        dollarPrice: (() => {
+          const remoteDollar = row.dollar_price !== undefined && row.dollar_price !== null ? Number(row.dollar_price) : 0;
+          if (remoteDollar > 0) {
+            saveProductDollarMetaToCache(
+              { id: row.product_id, partNumber: row.part_number, name: row.name },
+              remoteDollar,
+              row.dollar_surcharge_percent !== undefined && row.dollar_surcharge_percent !== null ? Number(row.dollar_surcharge_percent) : undefined
+            );
+            return remoteDollar;
+          }
+          return findProductDollarMetaInCache({ id: row.product_id, partNumber: row.part_number, name: row.name })?.dollarPrice;
+        })(),
+        dollarSurchargePercent: (() => {
+          const remoteSur = row.dollar_surcharge_percent !== undefined && row.dollar_surcharge_percent !== null ? Number(row.dollar_surcharge_percent) : 0;
+          if (remoteSur > 0) return remoteSur;
+          return findProductDollarMetaInCache({ id: row.product_id, partNumber: row.part_number, name: row.name })?.dollarSurchargePercent;
+        })(),
         shippingCost: Number(row.shipping_cost || 0),
         taxPercent: Number(row.tax_percent || 6),
         markupPercent: Number(row.markup_percent || 35),
@@ -452,6 +475,23 @@ export async function searchQuotesInSupabase(searchQuery: string): Promise<Quote
         quantity: row.quantity,
         unit: row.unit || 'Un.',
         costPrice: Number(row.cost_price),
+        dollarPrice: (() => {
+          const remoteDollar = row.dollar_price !== undefined && row.dollar_price !== null ? Number(row.dollar_price) : 0;
+          if (remoteDollar > 0) {
+            saveProductDollarMetaToCache(
+              { id: row.product_id, partNumber: row.part_number, name: row.name },
+              remoteDollar,
+              row.dollar_surcharge_percent !== undefined && row.dollar_surcharge_percent !== null ? Number(row.dollar_surcharge_percent) : undefined
+            );
+            return remoteDollar;
+          }
+          return findProductDollarMetaInCache({ id: row.product_id, partNumber: row.part_number, name: row.name })?.dollarPrice;
+        })(),
+        dollarSurchargePercent: (() => {
+          const remoteSur = row.dollar_surcharge_percent !== undefined && row.dollar_surcharge_percent !== null ? Number(row.dollar_surcharge_percent) : 0;
+          if (remoteSur > 0) return remoteSur;
+          return findProductDollarMetaInCache({ id: row.product_id, partNumber: row.part_number, name: row.name })?.dollarSurchargePercent;
+        })(),
         shippingCost: Number(row.shipping_cost || 0),
         taxPercent: Number(row.tax_percent || 6),
         markupPercent: Number(row.markup_percent || 35),
@@ -749,6 +789,10 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
       unit: item.unit || 'Un.',
       cost_price: Number(item.costPrice || 0),
+      ...(dollarColumnsSupported ? {
+        dollar_price: item.dollarPrice !== undefined && Number(item.dollarPrice) > 0 ? Number(item.dollarPrice) : null,
+        dollar_surcharge_percent: item.dollarSurchargePercent !== undefined && Number(item.dollarSurchargePercent) > 0 ? Number(item.dollarSurchargePercent) : null
+      } : {}),
       shipping_cost: Number(item.shippingCost || 0),
       tax_percent: Number(item.taxPercent ?? 6),
       markup_percent: Number(item.markupPercent || 35),
@@ -852,6 +896,13 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       for (let c = 0; c < itemsToInsert.length; c += ITEM_CHUNK_SIZE) {
         const chunk = itemsToInsert.slice(c, c + ITEM_CHUNK_SIZE);
         let { error: chunkErr } = await supabase.from('quote_items').insert(chunk);
+
+        if (chunkErr && isMissingDollarColumnError(chunkErr)) {
+          dollarColumnsSupported = false;
+          const strippedChunk = chunk.map(({ dollar_price, dollar_surcharge_percent, ...rest }: any) => rest);
+          const retryNoDollar = await supabase.from('quote_items').insert(strippedChunk);
+          chunkErr = retryNoDollar.error;
+        }
 
         // Auto-recuperação de integridade referencial: se houver erro de FK em product_id (23503), re-tenta imediatamente com product_id = null
         if (chunkErr && (
@@ -1062,6 +1113,23 @@ export async function fetchProductsFromSupabase(options?: { forceFull?: boolean 
       description: '',
       category: normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos'),
       costPrice: Number(p.cost_price),
+      dollarPrice: (() => {
+        const remoteDollar = p.dollar_price !== undefined && p.dollar_price !== null ? Number(p.dollar_price) : 0;
+        if (remoteDollar > 0) {
+          saveProductDollarMetaToCache(
+            { id: p.id, sku: p.sku, partNumber: p.part_number, name: p.name },
+            remoteDollar,
+            p.dollar_surcharge_percent !== undefined && p.dollar_surcharge_percent !== null ? Number(p.dollar_surcharge_percent) : undefined
+          );
+          return remoteDollar;
+        }
+        return findProductDollarMetaInCache({ id: p.id, sku: p.sku, partNumber: p.part_number, name: p.name })?.dollarPrice;
+      })(),
+      dollarSurchargePercent: (() => {
+        const remoteSur = p.dollar_surcharge_percent !== undefined && p.dollar_surcharge_percent !== null ? Number(p.dollar_surcharge_percent) : 0;
+        if (remoteSur > 0) return remoteSur;
+        return findProductDollarMetaInCache({ id: p.id, sku: p.sku, partNumber: p.part_number, name: p.name })?.dollarSurchargePercent;
+      })(),
       unit: p.unit || 'Un.',
       supplier: p.supplier || '',
       stock: p.stock || 0,
@@ -1091,7 +1159,11 @@ export async function fetchProductsFromSupabase(options?: { forceFull?: boolean 
         if (match) {
           if (match.id) deltaById.delete(match.id);
           if (match.sku) deltaBySku.delete(match.sku.trim().toLowerCase());
-          return match;
+          return {
+            ...match,
+            dollarPrice: match.dollarPrice ?? lp.dollarPrice,
+            dollarSurchargePercent: match.dollarSurchargePercent ?? lp.dollarSurchargePercent
+          };
         }
         return lp;
       });
