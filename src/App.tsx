@@ -890,9 +890,37 @@ export const App: React.FC = () => {
                       ? remIt.imageUrl
                       : (locIt?.imageUrl || findProductImageInCache(remIt.name, remIt.partNumber) || ''));
 
+                const resolvedItemSourceUrl = (isLocalAuthoritative && locIt?.sourceUrl && locIt.sourceUrl.trim())
+                  ? locIt.sourceUrl.trim()
+                  : ((remIt.sourceUrl && remIt.sourceUrl.trim())
+                      ? remIt.sourceUrl.trim()
+                      : (locIt?.sourceUrl?.trim() || ''));
+
+                const resolvedItemCost = (isLocalAuthoritative && locIt && Number(locIt.costPrice) > 0)
+                  ? Number(locIt.costPrice)
+                  : (Number(remIt.costPrice) > 0 ? Number(remIt.costPrice) : (Number(locIt?.costPrice) || 0));
+
+                const resolvedItemUnitPrice = (isLocalAuthoritative && locIt && Number(locIt.unitPrice) > 0)
+                  ? Number(locIt.unitPrice)
+                  : (Number(remIt.unitPrice) > 0 ? Number(remIt.unitPrice) : (Number(locIt?.unitPrice) || 0));
+
+                const resolvedItemTotalPrice = (isLocalAuthoritative && locIt && Number(locIt.totalPrice) > 0)
+                  ? Number(locIt.totalPrice)
+                  : (Number(remIt.totalPrice) > 0 ? Number(remIt.totalPrice) : (Number(locIt?.totalPrice) || 0));
+
                 return {
                   ...remIt,
                   name: (isLocalAuthoritative && locIt?.name) ? locIt.name : remIt.name,
+                  description: (isLocalAuthoritative && locIt?.description?.trim()) ? locIt.description : (remIt.description || locIt?.description || ''),
+                  partNumber: (isLocalAuthoritative && locIt?.partNumber?.trim()) ? locIt.partNumber : (remIt.partNumber || locIt?.partNumber || ''),
+                  ncm: (isLocalAuthoritative && locIt?.ncm?.trim()) ? locIt.ncm : (remIt.ncm || locIt?.ncm || ''),
+                  costPrice: resolvedItemCost,
+                  unitPrice: resolvedItemUnitPrice,
+                  totalPrice: resolvedItemTotalPrice,
+                  markupPercent: (isLocalAuthoritative && locIt?.markupPercent !== undefined) ? locIt.markupPercent : remIt.markupPercent,
+                  shippingCost: (isLocalAuthoritative && locIt?.shippingCost !== undefined) ? locIt.shippingCost : remIt.shippingCost,
+                  taxPercent: (isLocalAuthoritative && locIt?.taxPercent !== undefined) ? locIt.taxPercent : remIt.taxPercent,
+                  sourceUrl: resolvedItemSourceUrl,
                   imageUrl: resolvedItemImage,
                   showImage: Boolean(resolvedItemImage),
                   purchaseStatus,
@@ -1919,7 +1947,8 @@ export const App: React.FC = () => {
           id: existing.id,
           sku: (p.sku && p.sku.trim()) || existing.sku || '',
           partNumber: (p.partNumber && p.partNumber.trim()) || existing.partNumber || '',
-          sourceUrl: p.sourceUrl !== undefined ? p.sourceUrl : (existing.sourceUrl || ''),
+          costPrice: Number(p.costPrice) > 0 ? Number(p.costPrice) : (Number(existing.costPrice) || 0),
+          sourceUrl: (p.sourceUrl && p.sourceUrl.trim()) ? p.sourceUrl.trim() : (existing.sourceUrl || ''),
           supplier: (p.supplier && p.supplier.trim()) || existing.supplier || '',
           imageUrl: resolvedImg,
           lastUpdated: nowIso
@@ -1991,6 +2020,8 @@ export const App: React.FC = () => {
             category: updatedProduct.category || it.category,
             imageUrl: updatedProduct.imageUrl || it.imageUrl,
             showImage: updatedProduct.imageUrl ? true : it.showImage,
+            sourceUrl: (updatedProduct.sourceUrl && updatedProduct.sourceUrl.trim()) ? updatedProduct.sourceUrl.trim() : it.sourceUrl,
+            supplier: (updatedProduct.supplier && updatedProduct.supplier.trim()) ? updatedProduct.supplier.trim() : it.supplier,
             description: updatedProduct.description?.trim() ? updatedProduct.description : it.description
           };
         });
@@ -2029,6 +2060,8 @@ export const App: React.FC = () => {
           category: updatedProduct.category || it.category,
           imageUrl: updatedProduct.imageUrl || it.imageUrl,
           showImage: updatedProduct.imageUrl ? true : it.showImage,
+          sourceUrl: (updatedProduct.sourceUrl && updatedProduct.sourceUrl.trim()) ? updatedProduct.sourceUrl.trim() : it.sourceUrl,
+          supplier: (updatedProduct.supplier && updatedProduct.supplier.trim()) ? updatedProduct.supplier.trim() : it.supplier,
           description: updatedProduct.description?.trim() ? updatedProduct.description : it.description
         };
       });

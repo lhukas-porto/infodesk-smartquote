@@ -846,18 +846,29 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
         quote_id: savedQuote.id
       }));
 
-      let { error: itemsInsertError } = await supabase.from('quote_items').insert(itemsToInsert);
+      // Inserção em lotes de 50 itens para suportar propostas grandes (50, 100, 200+ itens) sem estourar payload
+      const ITEM_CHUNK_SIZE = 50;
+      let itemsInsertError: any = null;
+      for (let c = 0; c < itemsToInsert.length; c += ITEM_CHUNK_SIZE) {
+        const chunk = itemsToInsert.slice(c, c + ITEM_CHUNK_SIZE);
+        let { error: chunkErr } = await supabase.from('quote_items').insert(chunk);
 
-      // Auto-recuperação de integridade referencial: se houver erro de FK em product_id (23503), re-tenta imediatamente com product_id = null
-      if (itemsInsertError && (
-        itemsInsertError.code === '23503' || 
-        String(itemsInsertError.message || '').includes('quote_items_product_id_fkey') ||
-        String(itemsInsertError.details || '').includes('products')
-      )) {
-        console.warn('[Supabase] Violação de FK detectada em quote_items.product_id (23503). Sanitizando product_id para null e re-tentando inserção...');
-        const sanitizedItems = itemsToInsert.map(it => ({ ...it, product_id: null }));
-        const retryResult = await supabase.from('quote_items').insert(sanitizedItems);
-        itemsInsertError = retryResult.error;
+        // Auto-recuperação de integridade referencial: se houver erro de FK em product_id (23503), re-tenta imediatamente com product_id = null
+        if (chunkErr && (
+          chunkErr.code === '23503' || 
+          String(chunkErr.message || '').includes('quote_items_product_id_fkey') ||
+          String(chunkErr.details || '').includes('products')
+        )) {
+          console.warn('[Supabase] Violação de FK detectada em quote_items.product_id (23503). Sanitizando product_id para null e re-tentando inserção...');
+          const sanitizedChunk = chunk.map(it => ({ ...it, product_id: null }));
+          const retryResult = await supabase.from('quote_items').insert(sanitizedChunk);
+          chunkErr = retryResult.error;
+        }
+
+        if (chunkErr) {
+          itemsInsertError = chunkErr;
+          break;
+        }
       }
 
       if (itemsInsertError) {

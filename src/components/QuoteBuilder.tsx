@@ -5330,18 +5330,41 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
 
                           {/* 4. Pílula Única Integrada de Fornecedor & Link de Compra */}
                           {(() => {
+                            const rawItemUrl = (item.sourceUrl || '').trim();
+                            const catalogMatchForLink = !rawItemUrl ? products.find(p =>
+                              (item.productId && p.id === item.productId) ||
+                              (item.partNumber && p.partNumber && item.partNumber.trim().length >= 3 && p.partNumber.trim().toLowerCase() === item.partNumber.trim().toLowerCase()) ||
+                              (item.name && p.name && normalizeSearchText(p.name) === normalizeSearchText(item.name))
+                            ) : undefined;
+                            const candidateUrl = rawItemUrl || (catalogMatchForLink?.sourceUrl || '').trim();
+                            const candidateSupplier = item.supplier || catalogMatchForLink?.supplier || '';
+
                             const reconciled = reconcileSupplierAndProductUrl(
                               item.name,
-                              item.supplier,
-                              item.sourceUrl
+                              candidateSupplier,
+                              candidateUrl
                             );
-                            const effectiveUrl = reconciled.sourceUrl || (
-                              item.supplier && item.supplier.trim() !== ''
-                                ? buildStoreSearchUrl(item.supplier, item.rawSearchQuery || item.name)
-                                : `https://www.google.com/search?q=${encodeURIComponent(item.rawSearchQuery || item.name)}&tbm=shop`
+                            const isSavedNonSearchUrl = Boolean(
+                              candidateUrl &&
+                              !candidateUrl.toLowerCase().includes('google.com/search') &&
+                              !candidateUrl.toLowerCase().includes('google.com.br/search')
                             );
-                            const hasExactLink = Boolean(reconciled.sourceUrl && !reconciled.isSearchFallback);
-                            const targetStore = item.supplier || (reconciled.supplier || '');
+                            const resolvedSavedUrl = isSavedNonSearchUrl
+                              ? (candidateUrl.startsWith('http://') || candidateUrl.startsWith('https://') ? candidateUrl : `https://${candidateUrl}`)
+                              : '';
+
+                            const effectiveUrl = (reconciled.sourceUrl && !reconciled.isSearchFallback)
+                              ? reconciled.sourceUrl
+                              : (resolvedSavedUrl || reconciled.sourceUrl || (
+                                  candidateSupplier && candidateSupplier.trim() !== ''
+                                    ? buildStoreSearchUrl(candidateSupplier, item.rawSearchQuery || item.name)
+                                    : `https://www.google.com/search?q=${encodeURIComponent(item.rawSearchQuery || item.name)}&tbm=shop`
+                                ));
+                            const hasExactLink = Boolean(
+                              (reconciled.sourceUrl && !reconciled.isSearchFallback) ||
+                              isSavedNonSearchUrl
+                            );
+                            const targetStore = candidateSupplier || reconciled.supplier || (resolvedSavedUrl ? extractStoreNameFromUrl(resolvedSavedUrl) : '') || (hasExactLink ? 'Link Salvo' : '');
 
                             if (targetStore && hasExactLink) {
                               return (

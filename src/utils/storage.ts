@@ -867,6 +867,9 @@ export const mergeRemoteProductsWithLocal = (remote: Product[], local: Product[]
       ...rp,
       description: '',
       imageUrl: effectiveImageUrl,
+      sourceUrl: (rp.sourceUrl && rp.sourceUrl.trim()) ? rp.sourceUrl.trim() : (localMatch.sourceUrl || ''),
+      supplier: (rp.supplier && rp.supplier.trim()) ? rp.supplier.trim() : (localMatch.supplier || ''),
+      costPrice: Number(rp.costPrice) > 0 ? Number(rp.costPrice) : (Number(localMatch.costPrice) || 0),
       category: rp.category ? normalizeToOfficialCategory(rp.category) : (localMatch.category ? normalizeToOfficialCategory(localMatch.category) : 'Diversos & Sazonais')
     };
   });
