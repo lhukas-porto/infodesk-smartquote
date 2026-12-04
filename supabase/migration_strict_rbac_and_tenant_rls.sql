@@ -4,7 +4,7 @@
 -- 
 -- Finalidade:
 -- 1. Substituir políticas abertas "TO authenticated USING (true)" por regras estritas
---    de autorização corporativa baseadas em domínio oficial (@infodesk.net.br) e RBAC.
+--    de autorização corporativa baseadas em domínio oficial (@infodesk.com.br) e RBAC.
 -- 2. Proteger 'company_settings' para que apenas administradores possam alterar
 --    dados fiscais, CNPJ, margens globais e integrações.
 -- 3. Blindar stored procedures atômicas (save_quote_atomic) contra chamadas não autorizadas.
@@ -49,10 +49,9 @@ AS $$
     auth.role() = 'service_role' OR
     is_smartquote_admin() OR
     (auth.role() = 'authenticated' AND (
-      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.net.br' OR
+      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.com.br' OR
     ))
   );
-$$;
 
 -- 4. POLÍTICAS: company_settings (Configurações Fiscais e Globais da Empresa)
 DROP POLICY IF EXISTS "Allow authenticated read company_settings" ON company_settings;
@@ -286,8 +285,6 @@ BEGIN
     approved_at = EXCLUDED.approved_at,
     approved_total_amount = EXCLUDED.approved_total_amount,
     updated_at = NOW()
-  RETURNING id INTO v_quote_id;
-
   -- 2. Limpeza atômica e reinserção dos itens filhos da proposta
   IF v_quote_id IS NOT NULL THEN
     DELETE FROM quote_items WHERE quote_id = v_quote_id;
@@ -310,7 +307,6 @@ BEGIN
       total_price,
       supplier,
       source_url,
-      image_url,
       show_image,
       approved,
       approved_quantity,
@@ -346,11 +342,9 @@ BEGIN
       item->>'image_url',
       COALESCE((item->>'show_image')::BOOLEAN, false),
       COALESCE((item->>'approved')::BOOLEAN, false),
-      (item->>'approved_quantity')::NUMERIC,
       COALESCE(item->>'purchase_status', 'pending'),
       (item->>'actual_cost_price')::NUMERIC,
       (item->>'actual_unit_cost_price')::NUMERIC,
-      item->>'actual_purchase_url',
       (item->>'actual_shipping_cost')::NUMERIC,
       COALESCE((item->>'shipping_pending')::BOOLEAN, false),
       item->>'payment_method',

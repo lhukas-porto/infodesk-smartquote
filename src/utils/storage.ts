@@ -2,8 +2,8 @@ import { ClientCompany, ClientContact, CompanySettings, IncomingEmail, Product, 
 import { defaultCompanySettings, initialClientCompanies, initialEmails, initialProducts, initialSentQuotes } from './mockData';
 import { normalizeSearchText, normalizeToOfficialCategory } from './aiEmailParser';
 import { sanitizeToUuid, generateUuid } from './uuidUtils';
-import { 
-  syncRegisteredMetadataToSupabase, 
+import {
+  syncRegisteredMetadataToSupabase,
   syncClientCompaniesToSupabase,
   syncCompanySettingsToSupabase,
   syncBatchProductsToSupabase,
@@ -552,6 +552,7 @@ export const saveManualAnalyses = (analyses: IncomingEmail[]): void => {
     // Máximo 100 análises; imagens base64 são mantidas pois são o conteúdo principal
     const trimmed = analyses.slice(0, 100);
     localStorage.setItem(MANUAL_ANALYSES_KEY, JSON.stringify(trimmed));
+    syncAppSyncKeyToCloud('manual_analyses_v1', trimmed);
   } catch (quotaErr) {
     console.warn('Quota localStorage atingida ao salvar análises avulsas. Removendo imagens base64...', quotaErr);
     try {
@@ -1404,6 +1405,7 @@ export const saveCompanyPrefixPreference = (id: string, name: string, prefix: '�
       map[clean] = prefix;
     }
     localStorage.setItem(COMPANY_PREFIXES_KEY, JSON.stringify(map));
+    syncAppSyncKeyToCloud('company_prefixes_v1', map);
   } catch { /* noop */ }
 };
 
@@ -2354,6 +2356,7 @@ export const savePurchasedProcurementRecord = (record: ProcurementPurchaseRecord
     }
 
     localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(map));
+    syncAppSyncKeyToCloud('procurement_purchases_v1', map);
   } catch (err) {
     console.warn('Erro ao salvar registro de compra persistente:', err);
   }
@@ -2399,6 +2402,7 @@ export const savePurchasedProcurementRecordsBatch = (records: ProcurementPurchas
 
     if (hasChanges) {
       localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(map));
+      syncAppSyncKeyToCloud('procurement_purchases_v1', map);
     }
   } catch (err) {
     console.warn('Erro ao salvar lote de compras persistentes:', err);
@@ -2685,6 +2689,7 @@ export const saveProcurementSplit = (
     }
 
     localStorage.setItem(PROCUREMENT_SPLITS_KEY, JSON.stringify(current));
+    syncAppSyncKeyToCloud('procurement_splits_v1', current);
     window.dispatchEvent(new CustomEvent('infodesk_procurement_splits_changed'));
     return true;
   } catch (err) {
@@ -2700,6 +2705,7 @@ export const removeProcurementSplit = (originalItemId: string): void => {
       const parts = current[originalItemId].parts;
       delete current[originalItemId];
       localStorage.setItem(PROCUREMENT_SPLITS_KEY, JSON.stringify(current));
+      syncAppSyncKeyToCloud('procurement_splits_v1', current);
       
       // Limpa registros de compra dos sub-itens fracionados caso existam
       parts.forEach(p => {
@@ -3244,6 +3250,7 @@ export const saveQuoteKit = (kit: QuoteKit): void => {
       next = [{ ...kit, createdAt: kit.createdAt || new Date().toISOString() }, ...kits];
     }
     localStorage.setItem(KITS_KEY, JSON.stringify(next));
+    syncAppSyncKeyToCloud('quote_kits_v1', next);
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent('infodesk_kits_changed'));
     }
@@ -3258,6 +3265,7 @@ export const deleteQuoteKit = (kitId: string): void => {
   try {
     const kits = getQuoteKits().filter(k => k.id !== kitId);
     localStorage.setItem(KITS_KEY, JSON.stringify(kits));
+    syncAppSyncKeyToCloud('quote_kits_v1', kits);
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent('infodesk_kits_changed'));
     }
@@ -3707,7 +3715,67 @@ export const saveProductDollarMetaToCache = (
     if (keys.length === 0) return;
     keys.forEach(k => { map[k] = entry; });
     localStorage.setItem(PRODUCT_DOLLAR_META_KEY, JSON.stringify(map));
+    syncAppSyncKeyToCloud('product_dollar_meta_v1', map);
   } catch { /* ignore */ }
+};
+
+const appSyncCloudTimers: Record<string, any> = {};
+
+function syncAppSyncKeyToCloud(key: string, value: any): void {
+  if (typeof window === 'undefined') return;
+  if (appSyncCloudTimers[key]) {
+    clearTimeout(appSyncCloudTimers[key]);
+  }
+  appSyncCloudTimers[key] = setTimeout(() => {
+    import('../services/supabase')
+      .then(({ saveAppSyncStateToSupabase }) => saveAppSyncStateToSupabase(key, value))
+      .catch(() => {});
+  }, 350);
+}
+
+export const applyRemoteAppSyncState = (remoteState: Record<string, any> | null | undefined): void => {
+  if (!remoteState || typeof localStorage === 'undefined') return;
+  try {
+    if (remoteState.procurement_splits_v1 && typeof remoteState.procurement_splits_v1 === 'object') {
+      const local = getProcurementSplits();
+      const merged = { ...remoteState.procurement_splits_v1, ...local };
+      localStorage.setItem(PROCUREMENT_SPLITS_KEY, JSON.stringify(merged));
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('infodesk_procurement_splits_changed'));
+    }
+    if (Array.isArray(remoteState.quote_kits_v1)) {
+      const local = getQuoteKits();
+      const map = new Map<string, QuoteKit>();
+      remoteState.quote_kits_v1.forEach((k: QuoteKit) => { if (k?.id) map.set(k.id, k); });
+      local.forEach(k => { if (k?.id) map.set(k.id, k); });
+      localStorage.setItem(KITS_KEY, JSON.stringify(Array.from(map.values())));
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('infodesk_kits_changed'));
+    }
+    if (remoteState.company_prefixes_v1 && typeof remoteState.company_prefixes_v1 === 'object') {
+      const local = getCompanyPrefixesMap();
+      const merged = { ...remoteState.company_prefixes_v1, ...local };
+      localStorage.setItem(COMPANY_PREFIXES_KEY, JSON.stringify(merged));
+    }
+    if (Array.isArray(remoteState.manual_analyses_v1)) {
+      const local = getManualAnalyses();
+      const map = new Map<string, IncomingEmail>();
+      remoteState.manual_analyses_v1.forEach((a: IncomingEmail) => { if (a?.id) map.set(a.id, a); });
+      local.forEach(a => { if (a?.id) map.set(a.id, a); });
+      localStorage.setItem(MANUAL_ANALYSES_KEY, JSON.stringify(Array.from(map.values()).slice(0, 100)));
+    }
+    if (remoteState.procurement_purchases_v1 && typeof remoteState.procurement_purchases_v1 === 'object') {
+      const local = getPurchasedProcurementRecords();
+      const merged = { ...remoteState.procurement_purchases_v1, ...local };
+      localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(merged));
+    }
+    if (remoteState.product_dollar_meta_v1 && typeof remoteState.product_dollar_meta_v1 === 'object') {
+      const raw = localStorage.getItem(PRODUCT_DOLLAR_META_KEY);
+      const local = raw ? JSON.parse(raw) : {};
+      const merged = { ...remoteState.product_dollar_meta_v1, ...local };
+      localStorage.setItem(PRODUCT_DOLLAR_META_KEY, JSON.stringify(merged));
+    }
+  } catch (err) {
+    console.warn('Erro ao aplicar estado sincronizado da nuvem:', err);
+  }
 };
 
 export const findProductDollarMetaInCache = (

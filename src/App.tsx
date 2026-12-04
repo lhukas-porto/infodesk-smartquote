@@ -62,6 +62,7 @@ import {
   saveActiveTab,
   getManualAnalyses,
   saveManualAnalyses,
+  applyRemoteAppSyncState,
   getQuoteItemsBackup,
   saveQuoteItemsBackup,
   getRegisteredCategories,
@@ -168,6 +169,7 @@ import {
   deleteIncomingEmailFromSupabase,
   fetchRegisteredMetadataFromSupabase,
   syncRegisteredMetadataToSupabase,
+  fetchAllAppSyncStateFromSupabase,
   fetchPaymentMethodsFromSupabase,
   syncPaymentMethodsToSupabase,
   fetchDirectPurchasesFromSupabase,
@@ -582,7 +584,8 @@ export const App: React.FC = () => {
           remoteDirectPurchases,
           remoteQuotes,
           remoteProducts,
-          remoteCompanies
+          remoteCompanies,
+          remoteAppSyncState
         ] = await Promise.all([
           fetchCompanySettingsFromSupabase().catch(() => null),
           fetchRegisteredMetadataFromSupabase().catch(() => null),
@@ -590,8 +593,13 @@ export const App: React.FC = () => {
           fetchDirectPurchasesFromSupabase().catch(() => null),
           fetchQuotesFromSupabase().catch(() => null),
           fetchProductsFromSupabase().catch(() => null),
-          fetchClientCompaniesFromSupabase().catch(() => null)
+          fetchClientCompaniesFromSupabase().catch(() => null),
+          fetchAllAppSyncStateFromSupabase().catch(() => null)
         ]);
+
+        if (remoteAppSyncState) {
+          applyRemoteAppSyncState(remoteAppSyncState);
+        }
 
         // 1. Configurações
         // Lê o valor local ANTES de qualquer sobrescrita remota para preservar campos

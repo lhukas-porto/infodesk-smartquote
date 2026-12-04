@@ -2343,5 +2343,68 @@ export async function uploadBase64ImageToSupabaseStorage(
   }
 }
 
+// ==============================================================================
+// SINCRONIZAÇÃO GLOBAL DE ESTADO OPERACIONAL (app_sync_state)
+// ==============================================================================
+let appSyncTableSupported = true;
+
+function isMissingAppSyncTableError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || err?.details || '');
+  return code === '42P01' || code === 'PGRST205' || msg.includes('app_sync_state');
+}
+
+export async function fetchAllAppSyncStateFromSupabase(): Promise<Record<string, any> | null> {
+  if (!supabase || !appSyncTableSupported) return null;
+  try {
+    const { data, error } = await supabase
+      .from('app_sync_state')
+      .select('key, value');
+
+    if (error) {
+      if (isMissingAppSyncTableError(error)) {
+        appSyncTableSupported = false;
+        return null;
+      }
+      console.warn('[Supabase] Erro ao carregar app_sync_state:', error.message);
+      return null;
+    }
+
+    const result: Record<string, any> = {};
+    (data || []).forEach((row: any) => {
+      if (row?.key) {
+        result[row.key] = row.value;
+      }
+    });
+    return result;
+  } catch (err) {
+    console.warn('[Supabase] Exceção ao carregar app_sync_state:', err);
+    return null;
+  }
+}
+
+export async function saveAppSyncStateToSupabase(key: string, value: any): Promise<void> {
+  if (!supabase || !appSyncTableSupported || !key) return;
+  try {
+    const { error } = await supabase
+      .from('app_sync_state')
+      .upsert({
+        key,
+        value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'key' });
+
+    if (error) {
+      if (isMissingAppSyncTableError(error)) {
+        appSyncTableSupported = false;
+        return;
+      }
+      console.warn(`[Supabase] Erro ao salvar app_sync_state (${key}):`, error.message);
+    }
+  } catch (err) {
+    console.warn(`[Supabase] Exceção ao salvar app_sync_state (${key}):`, err);
+  }
+}
+
 
 
