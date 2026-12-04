@@ -904,9 +904,11 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
 export async function deleteQuoteFromSupabase(code?: string, id?: string): Promise<void> {
   if (!supabase) return;
   try {
+    const validUuid = id && isValidUuid(id) ? id : undefined;
+
     // 1. Deleta itens filhos em quote_items primeiro para nunca quebrar FK constraints
-    if (id) {
-      const { error: itemsErr } = await supabase.from('quote_items').delete().eq('quote_id', id);
+    if (validUuid) {
+      const { error: itemsErr } = await supabase.from('quote_items').delete().eq('quote_id', validUuid);
       if (itemsErr) throw itemsErr;
     }
 
@@ -921,7 +923,7 @@ export async function deleteQuoteFromSupabase(code?: string, id?: string): Promi
       if (matchErr) throw matchErr;
 
       if (matchedQuotes && matchedQuotes.length > 0) {
-        const ids = matchedQuotes.map((q: any) => q.id).filter(Boolean);
+        const ids = matchedQuotes.map((q: any) => q.id).filter((qId: any) => isValidUuid(qId));
         if (ids.length > 0) {
           const { error: delItemsErr } = await supabase.from('quote_items').delete().in('quote_id', ids);
           if (delItemsErr) throw delItemsErr;
@@ -931,9 +933,9 @@ export async function deleteQuoteFromSupabase(code?: string, id?: string): Promi
       }
     }
 
-    // 2. Deleta a proposta na tabela quotes por ID direto
-    if (id) {
-      const { error: qIdErr } = await supabase.from('quotes').delete().eq('id', id);
+    // 2. Deleta a proposta na tabela quotes por ID direto (somente se for UUID válido)
+    if (validUuid) {
+      const { error: qIdErr } = await supabase.from('quotes').delete().eq('id', validUuid);
       if (qIdErr) throw qIdErr;
     }
 
