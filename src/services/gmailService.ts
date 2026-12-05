@@ -3,6 +3,7 @@ import { extractItemsFromEmailContent, extractFullCompanyName, extractDeliveryLo
 import { INFODESK_LOGO_BASE64, INFODESK_LOGO_MIME, PHONE_ICON_BASE64, PHONE_ICON_MIME, WHATSAPP_ICON_BASE64, WHATSAPP_ICON_MIME } from '../utils/infodeskLogoBase64';
 
 import { reportError } from './errorReporter';
+import { pruneLocalStorage } from '../utils/storage';
 
 declare global {
   interface Window {
@@ -16,6 +17,30 @@ const GMAIL_USER_EMAIL = 'infodesk_gmail_user_email';
 
 let memoryAccessToken: string | null = null;
 let memoryTokenExpiry: number = 0;
+let memoryUserEmail: string | null = null;
+
+function safePersistGmailEmail(email: string): void {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return;
+  memoryUserEmail = clean;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(GMAIL_USER_EMAIL, clean);
+    }
+  } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GMAIL_USER_EMAIL, clean);
+    }
+  } catch {
+    try {
+      pruneLocalStorage();
+      localStorage.setItem(GMAIL_USER_EMAIL, clean);
+    } catch {
+      // Silencioso: e-mail já está preservado em memória e sessionStorage, não bloqueia o envio
+    }
+  }
+}
 
 export const isGmailTokenExpiringSoon = (thresholdMinutes: number = 5): boolean => {
   const expiry = memoryTokenExpiry || (typeof sessionStorage !== 'undefined' ? Number(sessionStorage.getItem(GMAIL_TOKEN_EXPIRY) || 0) : 0);
@@ -50,10 +75,17 @@ export const getStoredAccessToken = (): string | null => {
 };
 
 export const getStoredUserEmail = (): string | null => {
-  const email = localStorage.getItem(GMAIL_USER_EMAIL);
+  let email = memoryUserEmail;
+  if (!email && typeof sessionStorage !== 'undefined') {
+    try { email = sessionStorage.getItem(GMAIL_USER_EMAIL); } catch {}
+  }
+  if (!email && typeof localStorage !== 'undefined') {
+    try { email = localStorage.getItem(GMAIL_USER_EMAIL); } catch {}
+  }
   if (email && email.includes('infodesk.com.br')) {
-    localStorage.setItem(GMAIL_USER_EMAIL, 'lucas@infodesk.net.br');
-    return 'lucas@infodesk.net.br';
+    const fixed = email.replace('@infodesk.com.br', '@infodesk.net.br');
+    safePersistGmailEmail(fixed);
+    return fixed;
   }
   return email ? email.replace('@infodesk.com.br', '@infodesk.net.br') : 'lucas@infodesk.net.br';
 };
@@ -61,6 +93,7 @@ export const getStoredUserEmail = (): string | null => {
 export const disconnectGmailAccount = () => {
   memoryAccessToken = null;
   memoryTokenExpiry = 0;
+  memoryUserEmail = null;
   try {
     sessionStorage.removeItem(GMAIL_TOKEN_KEY);
     sessionStorage.removeItem(GMAIL_TOKEN_EXPIRY);
@@ -153,7 +186,7 @@ export const requestGmailAccessToken = async (
             const profile = await profileRes.json();
             const userEmail = (profile.emailAddress || '').toLowerCase().trim();
             if (userEmail) {
-              localStorage.setItem(GMAIL_USER_EMAIL, userEmail);
+              safePersistGmailEmail(userEmail);
             }
 
             safeResolve({ token: accessToken, email: userEmail || 'lucas@infodesk.net.br' });
