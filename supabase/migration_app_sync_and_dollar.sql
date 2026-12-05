@@ -29,3 +29,8 @@ CREATE POLICY "Allow authenticated full access app_sync_state"
   FOR ALL
   USING (auth.role() = 'authenticated' OR auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'authenticated' OR auth.role() = 'service_role');
+
+-- 3. Índices de performance para evitar statement timeout (57014) ao carregar centenas de propostas e itens
+CREATE INDEX IF NOT EXISTS idx_quote_items_quote_id ON public.quote_items(quote_id);
+CREATE INDEX IF NOT EXISTS idx_quotes_updated_at ON public.quotes(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_quotes_created_at ON public.quotes(created_at DESC);

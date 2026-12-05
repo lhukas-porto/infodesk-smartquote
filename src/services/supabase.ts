@@ -223,31 +223,63 @@ export async function fetchQuotesFromSupabase(
     const quoteIds = quotesData.map((q: any) => q.id).filter(Boolean);
     let itemsData: any[] = [];
 
-    // Otimização e Blindagem: busca itens em lotes de 10 IDs para nunca estourar URL (414) nem o limite de 1000 linhas do PostgREST
+    // Otimização e Blindagem contra timeout (57014): busca itens em lotes de 15 IDs com concorrência máxima de 3 requisições por vez
     if (quoteIds.length > 0) {
-      const CHUNK_SIZE = 10;
+      const CHUNK_SIZE = 15;
+      const CONCURRENCY = 3;
       const chunks: string[][] = [];
       for (let i = 0; i < quoteIds.length; i += CHUNK_SIZE) {
         chunks.push(quoteIds.slice(i, i + CHUNK_SIZE));
       }
 
-      const chunkPromises = chunks.map(chunk => 
-        supabase
+      const fetchChunkWithRetry = async (chunk: string[]): Promise<any[]> => {
+        const res = await supabase!
           .from('quote_items')
           .select('*')
           .in('quote_id', chunk)
           .order('item_number', { ascending: true })
-          .limit(2000)
-      );
+          .limit(2000);
 
-      const chunkResults = await Promise.all(chunkPromises);
-      for (const res of chunkResults) {
+        if (!res.error && res.data) {
+          return res.data;
+        }
+
+        // Se deu timeout (57014) ou erro transitório e o lote tiver mais de 3 IDs, divide em sublotes de 3 sequencialmente
+        if (chunk.length > 3) {
+          const recovered: any[] = [];
+          for (let s = 0; s < chunk.length; s += 3) {
+            const sub = chunk.slice(s, s + 3);
+            const subRes = await supabase!
+              .from('quote_items')
+              .select('*')
+              .in('quote_id', sub)
+              .order('item_number', { ascending: true })
+              .limit(1000);
+            if (subRes.error) {
+              console.warn('[Supabase] Erro ao carregar sublote de quote_items:', subRes.error);
+              reportError('Falha ao Carregar Itens do Supabase', subRes.error, `Total quotes: ${quoteIds.length}`);
+            } else if (subRes.data) {
+              recovered.push(...subRes.data);
+            }
+          }
+          return recovered;
+        }
+
         if (res.error) {
           console.warn('[Supabase] Erro ao carregar lote de quote_items:', res.error);
           reportError('Falha ao Carregar Itens do Supabase', res.error, `Total quotes: ${quoteIds.length}`);
-        } else if (res.data) {
-          itemsData.push(...res.data);
         }
+        return [];
+      };
+
+      for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+        const batch = chunks.slice(i, i + CONCURRENCY);
+        const batchResults = await Promise.all(batch.map(fetchChunkWithRetry));
+        batchResults.forEach(rows => {
+          if (rows && rows.length > 0) {
+            itemsData.push(...rows);
+          }
+        });
       }
     }
 
