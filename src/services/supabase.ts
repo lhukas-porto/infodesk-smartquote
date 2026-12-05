@@ -150,8 +150,9 @@ function normalizeEmailListString(val: any): string | undefined {
 }
 
 const LAST_QUOTES_SYNC_TS_KEY = 'infodesk_last_quotes_sync_ts';
+const LAST_FULL_QUOTES_SYNC_TS_KEY = 'infodesk_last_full_quotes_sync_ts';
 const LAST_PRODUCTS_SYNC_TS_KEY = 'infodesk_last_products_sync_ts';
-const DELTA_SYNC_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h: garante sync completo 1x ao dia e Delta Sync leve em todos os F5 do dia
+const DELTA_SYNC_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2h: garante sync completo periódico e Delta Sync leve entre F5 próximos
 const DELTA_SAFETY_WINDOW_MS = 5 * 60 * 1000; // 5 minutos de margem contra drift de relógio
 
 function getLocalStoredList<T>(storageKey: string): T[] {
@@ -167,20 +168,23 @@ function getLocalStoredList<T>(storageKey: string): T[] {
 }
 
 export async function fetchQuotesFromSupabase(
-  limitCount: number = 500,
+  limitCount: number = 1000,
   options?: { forceFull?: boolean }
 ): Promise<Quote[] | null> {
   if (!supabase) return null;
   try {
     const localQuotes = getLocalStoredList<Quote>('infodesk_quotes');
     const lastSyncRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_QUOTES_SYNC_TS_KEY) : null;
+    const lastFullSyncRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_FULL_QUOTES_SYNC_TS_KEY) : null;
     const lastSyncMs = lastSyncRaw ? new Date(lastSyncRaw).getTime() : 0;
+    const lastFullSyncMs = lastFullSyncRaw ? new Date(lastFullSyncRaw).getTime() : 0;
     const nowMs = Date.now();
     const canUseDelta =
       !options?.forceFull &&
       localQuotes.length >= 3 &&
       lastSyncMs > 0 &&
-      (nowMs - lastSyncMs) < DELTA_SYNC_MAX_AGE_MS;
+      lastFullSyncMs > 0 &&
+      (nowMs - lastFullSyncMs) < DELTA_SYNC_MAX_AGE_MS;
 
     let query = supabase
       .from('quotes')
@@ -189,7 +193,7 @@ export async function fetchQuotesFromSupabase(
 
     if (canUseDelta) {
       const sinceIso = new Date(lastSyncMs - DELTA_SAFETY_WINDOW_MS).toISOString();
-      query = query.gte('updated_at', sinceIso).limit(100);
+      query = query.gte('updated_at', sinceIso).limit(200);
     } else {
       query = query.limit(limitCount);
     }
@@ -204,6 +208,9 @@ export async function fetchQuotesFromSupabase(
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(LAST_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
+        if (!canUseDelta) {
+          localStorage.setItem(LAST_FULL_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
+        }
       }
     } catch { /* ignore */ }
 
@@ -216,9 +223,9 @@ export async function fetchQuotesFromSupabase(
     const quoteIds = quotesData.map((q: any) => q.id).filter(Boolean);
     let itemsData: any[] = [];
 
-    // Otimização e Blindagem de URL: busca itens em lotes (chunks) de 30 IDs para nunca estourar URL (414)
+    // Otimização e Blindagem: busca itens em lotes de 10 IDs para nunca estourar URL (414) nem o limite de 1000 linhas do PostgREST
     if (quoteIds.length > 0) {
-      const CHUNK_SIZE = 30;
+      const CHUNK_SIZE = 10;
       const chunks: string[][] = [];
       for (let i = 0; i < quoteIds.length; i += CHUNK_SIZE) {
         chunks.push(quoteIds.slice(i, i + CHUNK_SIZE));
@@ -230,6 +237,7 @@ export async function fetchQuotesFromSupabase(
           .select('*')
           .in('quote_id', chunk)
           .order('item_number', { ascending: true })
+          .limit(2000)
       );
 
       const chunkResults = await Promise.all(chunkPromises);

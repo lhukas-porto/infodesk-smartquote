@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { 
   Send, 
   CheckCircle2, 
@@ -608,6 +608,18 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
         return getSortTimestamp(b) - getSortTimestamp(a);
       });
   }, [dateFilteredQuotes, quotes, selectedStageFilter, onlyFollowUpDue, deferredSearchTerm, sortBy]);
+
+  // Busca automática na nuvem (Supabase) quando o usuário digita um código/cliente e não há resultado local
+  useEffect(() => {
+    const term = deferredSearchTerm.trim();
+    if (term.length < 3 || filteredQuotes.length > 0 || isSearchingCloud || cloudSearchedTerm === term) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      handleCloudSearch();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [deferredSearchTerm, filteredQuotes.length, isSearchingCloud, cloudSearchedTerm]);
 
   return (
     <div className="space-y-5 animate-fadeIn">

@@ -739,14 +739,18 @@ export const App: React.FC = () => {
 
         // 2. Orçamentos
         if (remoteQuotes && remoteQuotes.length > 0) {
-          // Descarta rascunhos fantasmas vazios e propostas de teste ou já deletadas
+          // Descarta apenas rascunhos fantasmas totalmente vazios (sem itens, sem código, sem cliente e sem valor)
           const validRemoteQuotes = remoteQuotes.filter(rq => {
             if (isQuoteDeleted(rq)) {
               return false;
             }
             const hasItems = Array.isArray(rq.items) && rq.items.length > 0;
-            // Se for draft e não tem nenhum item, é um rascunho fantasma vazio corrompido, descarta!
-            if ((rq.status || 'draft') === 'draft' && !hasItems) {
+            const hasIdentity = Boolean(
+              (rq.code && rq.code.trim()) ||
+              (rq.clientCompany && rq.clientCompany.trim()) ||
+              Number(rq.totalAmount || 0) > 0
+            );
+            if ((rq.status || 'draft') === 'draft' && !hasItems && !hasIdentity) {
               return false;
             }
             return true;
@@ -996,12 +1000,17 @@ export const App: React.FC = () => {
               return resultQuote;
             });
 
-            // Preserva propostas que existem apenas localmente (evita perda de dados locais)
-            // FILTRA E BLOQUEIA RIGOROSAMENTE QUALQUER PROPOSTA DE TESTE OU DELETADA
+            // Preserva propostas que existem apenas localmente e garante backup automático delas no Supabase
             const localOnlyQuotes = prevQuotes.filter(lq => 
               !isQuoteDeleted(lq) &&
               !mergedRemote.some(rq => isSameQuote(rq, lq))
             );
+            localOnlyQuotes.forEach(lq => {
+              const hasRealData = (Array.isArray(lq.items) && lq.items.length > 0) || Boolean(lq.code?.trim() && lq.clientCompany?.trim());
+              if (hasRealData && !isBlockedOrTestQuote(lq)) {
+                syncQuoteToSupabase(lq).catch(() => {});
+              }
+            });
 
             const combined = [...mergedRemote, ...localOnlyQuotes].filter(q => 
               !isQuoteDeleted(q)
