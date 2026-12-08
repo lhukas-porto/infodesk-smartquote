@@ -1670,37 +1670,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       return;
     }
 
-    const updatedItems = (targetQuote.items || []).map(it => {
-      const isMatch = (it.id && activeItemForPurchase.itemId && it.id === activeItemForPurchase.itemId) ||
-                      (it.itemNumber !== undefined && activeItemForPurchase.itemNumber !== undefined && it.itemNumber === activeItemForPurchase.itemNumber) ||
-                      (it.name && activeItemForPurchase.name && normalizeSearchText(it.name) === normalizeSearchText(activeItemForPurchase.name));
-
-      if (isMatch) {
-        return {
-          ...it,
-          productId: it.productId || activeItemForPurchase.productId,
-          clientOrderNumber: effectiveOrderNum || it.clientOrderNumber,
-          imageUrl: effectiveImg || it.imageUrl,
-          approved: true,
-          purchaseStatus: 'purchased' as const,
-          actualCostPrice: Number(purchaseForm.actualCost),
-          actualUnitCostPrice: Number(purchaseForm.actualUnitCost),
-          actualPurchaseUrl: purchaseForm.actualPurchaseUrl?.trim() || undefined,
-          actualSupplier: resolvedSupplier || undefined,
-          supplier: resolvedSupplier || it.supplier,
-          quotedSupplier: it.quotedSupplier || it.supplier,
-          actualShippingCost: Number(purchaseForm.actualShipping),
-          shippingPending: Boolean(purchaseForm.shippingPending),
-          paymentMethod: purchaseForm.paymentMethod,
-          purchasedAt: purchaseForm.purchaseDate,
-          actualTaxPercent: Number(purchaseForm.taxPercent),
-          purchaseNotes: purchaseForm.notes?.trim() || undefined
-        };
-      }
-      return it;
-    });
-
-    // Registra imediatamente no storage dedicado de compras para blindagem absoluta contra F5
+    // 1. Registra imediatamente no storage dedicado de compras para blindagem absoluta contra F5
     const targetRecordItemId = activeItemForPurchase.splitFromId 
       ? activeItemForPurchase.id 
       : (activeItemForPurchase.itemId || activeItemForPurchase.id);
@@ -1729,6 +1699,82 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       actualTaxPercent: Number(purchaseForm.taxPercent)
     });
 
+    // 2. Se for lote fracionado (split), agrega os custos reais de TODOS os lotes comprados ao item pai da proposta
+    let aggregatedSplitStatus: 'purchased' | 'pending' = 'purchased';
+    let aggregatedSplitCost = Number(purchaseForm.actualCost);
+    let aggregatedSplitUnitCost = Number(purchaseForm.actualUnitCost);
+    let aggregatedSplitShipping = Number(purchaseForm.actualShipping);
+    let aggregatedSplitNotes = purchaseForm.notes?.trim() || undefined;
+
+    if (activeItemForPurchase.splitFromId) {
+      const splitCfg = getProcurementSplits()[activeItemForPurchase.splitFromId];
+      const latestPurchases = getPurchasedProcurementRecords();
+      if (splitCfg && Array.isArray(splitCfg.parts) && splitCfg.parts.length > 0) {
+        let sumCost = 0;
+        let sumShipping = 0;
+        let sumQty = 0;
+        let purchasedLotsCount = 0;
+        const lotSuppliers: string[] = [];
+
+        splitCfg.parts.forEach(part => {
+          const rec = findPurchasedProcurementRecord(latestPurchases, {
+            itemId: part.id,
+            quoteId: targetQuote.id,
+            quoteCode: targetQuote.code,
+            name: activeItemForPurchase.name
+          });
+          if (rec?.purchaseStatus === 'purchased') {
+            purchasedLotsCount++;
+            sumCost += Number(rec.actualCostPrice || 0);
+            sumShipping += Number(rec.actualShippingCost || 0);
+            sumQty += Number(part.quantity || 0);
+            if (rec.actualSupplier || rec.supplier) {
+              lotSuppliers.push(rec.actualSupplier || rec.supplier || '');
+            }
+          }
+        });
+
+        aggregatedSplitStatus = purchasedLotsCount >= splitCfg.parts.length ? 'purchased' : 'pending';
+        aggregatedSplitCost = Number(sumCost.toFixed(2));
+        aggregatedSplitShipping = Number(sumShipping.toFixed(2));
+        aggregatedSplitUnitCost = sumQty > 0 ? Number((sumCost / sumQty).toFixed(2)) : Number(purchaseForm.actualUnitCost);
+        if (lotSuppliers.length > 1) {
+          aggregatedSplitNotes = `${purchasedLotsCount}/${splitCfg.parts.length} lotes comprados (${Array.from(new Set(lotSuppliers.filter(Boolean))).join(', ')})`;
+        }
+      }
+    }
+
+    const updatedItems = (targetQuote.items || []).map(it => {
+      const isMatch = (it.id && activeItemForPurchase.itemId && it.id === activeItemForPurchase.itemId) ||
+                      (it.id && activeItemForPurchase.splitFromId && activeItemForPurchase.splitFromId.endsWith(`_${it.id}`)) ||
+                      (it.itemNumber !== undefined && activeItemForPurchase.itemNumber !== undefined && it.itemNumber === activeItemForPurchase.itemNumber) ||
+                      (it.name && activeItemForPurchase.name && normalizeSearchText(it.name) === normalizeSearchText(activeItemForPurchase.name));
+
+      if (isMatch) {
+        return {
+          ...it,
+          productId: it.productId || activeItemForPurchase.productId,
+          clientOrderNumber: effectiveOrderNum || it.clientOrderNumber,
+          imageUrl: effectiveImg || it.imageUrl,
+          approved: true,
+          purchaseStatus: aggregatedSplitStatus,
+          actualCostPrice: aggregatedSplitCost,
+          actualUnitCostPrice: aggregatedSplitUnitCost,
+          actualPurchaseUrl: purchaseForm.actualPurchaseUrl?.trim() || it.actualPurchaseUrl || undefined,
+          actualSupplier: resolvedSupplier || it.actualSupplier || undefined,
+          supplier: resolvedSupplier || it.supplier,
+          quotedSupplier: it.quotedSupplier || it.supplier,
+          actualShippingCost: aggregatedSplitShipping,
+          shippingPending: Boolean(purchaseForm.shippingPending),
+          paymentMethod: purchaseForm.paymentMethod,
+          purchasedAt: purchaseForm.purchaseDate,
+          actualTaxPercent: Number(purchaseForm.taxPercent),
+          purchaseNotes: aggregatedSplitNotes
+        };
+      }
+      return it;
+    });
+
     if (effectiveImg) {
       saveProductImageToCache({
         name: activeItemForPurchase.name,
@@ -1748,14 +1794,18 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
 
   // 1. Desfazer Compra Realizada (retornando o item para o status 'A Comprar')
   const handleDeletePurchase = (item: ProcurementItem) => {
-    // 1. Limpa o registro persistente de compras (varredura profunda eliminando todas as chaves)
-    removePurchasedProcurementRecord(
-      item.splitFromId ? item.id : (item.itemId || item.id), 
-      item.quoteId, 
-      item.quoteCode, 
-      item.itemNumber, 
-      item.name
-    );
+    // 1. Limpa o registro persistente de compras (para split, limpa estritamente a chave do lote)
+    if (item.splitFromId) {
+      removePurchasedProcurementRecord(item.id);
+    } else {
+      removePurchasedProcurementRecord(
+        item.itemId || item.id,
+        item.quoteId,
+        item.quoteCode,
+        item.itemNumber,
+        item.name
+      );
+    }
 
     if (item.isDirectPurchase) {
       if (item.splitFromId) {
@@ -1804,10 +1854,46 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     const updatedItems = sourceItems.map(it => {
       const isMatch = (it.id && item.itemId && it.id === item.itemId) ||
                       (it.id && item.id && it.id === item.id) ||
+                      (it.id && item.splitFromId && item.splitFromId.endsWith(`_${it.id}`)) ||
                       (it.itemNumber !== undefined && item.itemNumber !== undefined && it.itemNumber === item.itemNumber) ||
                       (it.name && item.name && it.name.trim().toLowerCase() === item.name.trim().toLowerCase());
 
       if (isMatch) {
+        // Se for lote fracionado, verifica se ainda há outros lotes comprados e re-agrega
+        if (item.splitFromId) {
+          const splitCfg = getProcurementSplits()[item.splitFromId];
+          const latestPurchases = getPurchasedProcurementRecords();
+          let sumCost = 0;
+          let sumShipping = 0;
+          let sumQty = 0;
+          let purchasedLotsCount = 0;
+          if (splitCfg && Array.isArray(splitCfg.parts)) {
+            splitCfg.parts.forEach(part => {
+              const rec = findPurchasedProcurementRecord(latestPurchases, {
+                itemId: part.id,
+                quoteId: targetQuote.id,
+                quoteCode: targetQuote.code,
+                name: item.name
+              });
+              if (rec?.purchaseStatus === 'purchased') {
+                purchasedLotsCount++;
+                sumCost += Number(rec.actualCostPrice || 0);
+                sumShipping += Number(rec.actualShippingCost || 0);
+                sumQty += Number(part.quantity || 0);
+              }
+            });
+          }
+          if (purchasedLotsCount > 0) {
+            return {
+              ...it,
+              purchaseStatus: 'pending' as const,
+              actualCostPrice: Number(sumCost.toFixed(2)),
+              actualShippingCost: Number(sumShipping.toFixed(2)),
+              actualUnitCostPrice: sumQty > 0 ? Number((sumCost / sumQty).toFixed(2)) : undefined
+            };
+          }
+        }
+
         const cleaned = { ...it };
         cleaned.purchaseStatus = 'pending' as const;
         delete cleaned.actualCostPrice;
