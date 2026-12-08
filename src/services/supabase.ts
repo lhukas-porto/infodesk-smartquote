@@ -105,10 +105,19 @@ export async function syncCompanySettingsToSupabase(settings: CompanySettings): 
       default_markup_percent: settings.defaultMarkupPercent,
       default_tax_percent: settings.defaultTaxPercent,
       default_shipping_cost: settings.defaultShippingCost,
+      daily_dollar_rate: (settings.dailyDollarRate !== undefined && Number(settings.dailyDollarRate) > 0) ? Number(settings.dailyDollarRate) : 5.60,
       ...(Array.isArray(settings.registeredCategories) ? { registered_categories: settings.registeredCategories } : {}),
       ...(Array.isArray(settings.registeredUnits) ? { registered_units: settings.registeredUnits } : {}),
       updated_at: new Date().toISOString()
     };
+
+    // Espelha também em app_sync_state para garantir sincronização imediata entre dispositivos
+    if (settings.dailyDollarRate !== undefined && Number(settings.dailyDollarRate) > 0) {
+      saveAppSyncStateToSupabase('daily_dollar_rate_v1', {
+        rate: Number(settings.dailyDollarRate),
+        updatedAt: new Date().toISOString()
+      }).catch(() => {});
+    }
 
     // Se temos o ID ou encontramos o registro existente, atualizamos diretamente pelo ID para nunca duplicar
     let targetId = settings.id;
@@ -119,9 +128,18 @@ export async function syncCompanySettingsToSupabase(settings: CompanySettings): 
       }
     }
 
-    const { error: opError } = targetId
+    let { error: opError } = targetId
       ? await supabase.from('company_settings').update(payload).eq('id', targetId)
       : await supabase.from('company_settings').insert(payload);
+
+    // Fallback seguro caso a coluna daily_dollar_rate ainda não tenha sido criada no banco
+    if (opError && (opError.code === 'PGRST204' || String(opError.message || '').includes('daily_dollar_rate'))) {
+      const { daily_dollar_rate, ...payloadWithoutDollar } = payload;
+      const retryRes = targetId
+        ? await supabase.from('company_settings').update(payloadWithoutDollar).eq('id', targetId)
+        : await supabase.from('company_settings').insert(payloadWithoutDollar);
+      opError = retryRes.error;
+    }
 
     if (opError) {
       reportError('Falha ao Salvar Configurações da Empresa', opError, 'Supabase - company_settings');
@@ -2444,6 +2462,68 @@ export async function saveAppSyncStateToSupabase(key: string, value: any): Promi
   } catch (err) {
     console.warn(`[Supabase] Exceção ao salvar app_sync_state (${key}):`, err);
   }
+}
+
+// ==============================================================================
+// REALTIME MULTI-DISPOSITIVO (Supabase Realtime postgres_changes)
+// ==============================================================================
+export interface RealtimeSyncCallbacks {
+  onQuotesChanged?: () => void;
+  onProductsChanged?: () => void;
+  onSettingsChanged?: () => void;
+  onCompaniesChanged?: () => void;
+  onDirectPurchasesChanged?: () => void;
+  onAppSyncChanged?: () => void;
+}
+
+export function subscribeToRealtimeSync(callbacks: RealtimeSyncCallbacks): () => void {
+  if (!supabase) return () => {};
+
+  const timers: Record<string, ReturnType<typeof setTimeout>> = {};
+  const triggerDebounced = (key: string, fn?: () => void, delayMs: number = 600) => {
+    if (!fn) return;
+    if (timers[key]) clearTimeout(timers[key]);
+    timers[key] = setTimeout(() => {
+      try {
+        fn();
+      } catch { /* ignore */ }
+    }, delayMs);
+  };
+
+  const channel = supabase
+    .channel('smartquote-global-sync')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, () => {
+      triggerDebounced('quotes', callbacks.onQuotesChanged, 650);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'quote_items' }, () => {
+      triggerDebounced('quotes', callbacks.onQuotesChanged, 800);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
+      triggerDebounced('products', callbacks.onProductsChanged, 700);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'company_settings' }, () => {
+      triggerDebounced('settings', callbacks.onSettingsChanged, 500);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'client_companies' }, () => {
+      triggerDebounced('companies', callbacks.onCompaniesChanged, 700);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'client_contacts' }, () => {
+      triggerDebounced('companies', callbacks.onCompaniesChanged, 700);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'procurement_items' }, () => {
+      triggerDebounced('direct_purchases', callbacks.onDirectPurchasesChanged, 600);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'app_sync_state' }, () => {
+      triggerDebounced('app_sync', callbacks.onAppSyncChanged, 500);
+    })
+    .subscribe();
+
+  return () => {
+    Object.values(timers).forEach(t => clearTimeout(t));
+    try {
+      supabase?.removeChannel(channel);
+    } catch { /* ignore */ }
+  };
 }
 
 

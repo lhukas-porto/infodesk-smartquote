@@ -92,8 +92,19 @@ export const recordDeletedQuoteId = (id: string): void => {
     const set = getDeletedQuoteIds();
     set.add(id);
     localStorage.setItem(DELETED_QUOTE_IDS_KEY, JSON.stringify(Array.from(set)));
+    syncDeletedQuotesToCloud();
   } catch { /* noop */ }
 };
+
+function syncDeletedQuotesToCloud(): void {
+  try {
+    syncAppSyncKeyToCloud('deleted_quotes_v1', {
+      ids: Array.from(getDeletedQuoteIds()),
+      codes: Array.from(getDeletedQuoteCodes()),
+      updatedAt: new Date().toISOString()
+    });
+  } catch { /* noop */ }
+}
 
 export const unblockQuoteCode = (quoteCode?: string, quoteId?: string): void => {
   if (typeof localStorage === 'undefined') return;
@@ -123,6 +134,7 @@ export const unblockQuoteCode = (quoteCode?: string, quoteId?: string): void => 
         }
       }
     }
+    syncDeletedQuotesToCloud();
   } catch { /* noop */ }
 };
 
@@ -170,8 +182,11 @@ export const recordDeletedQuoteCode = (quoteCode?: string, quoteId?: string): vo
       localStorage.setItem(DELETED_QUOTE_CODES_KEY, JSON.stringify(Array.from(set)));
     }
     if (quoteId) {
-      recordDeletedQuoteId(quoteId);
+      const idSet = getDeletedQuoteIds();
+      idSet.add(quoteId);
+      localStorage.setItem(DELETED_QUOTE_IDS_KEY, JSON.stringify(Array.from(idSet)));
     }
+    syncDeletedQuotesToCloud();
   } catch { /* noop */ }
 };
 
@@ -3772,6 +3787,21 @@ export const applyRemoteAppSyncState = (remoteState: Record<string, any> | null 
       const local = raw ? JSON.parse(raw) : {};
       const merged = { ...remoteState.product_dollar_meta_v1, ...local };
       localStorage.setItem(PRODUCT_DOLLAR_META_KEY, JSON.stringify(merged));
+    }
+    if (remoteState.deleted_quotes_v1 && typeof remoteState.deleted_quotes_v1 === 'object') {
+      const remoteIds: string[] = Array.isArray(remoteState.deleted_quotes_v1.ids) ? remoteState.deleted_quotes_v1.ids : [];
+      const remoteCodes: string[] = Array.isArray(remoteState.deleted_quotes_v1.codes) ? remoteState.deleted_quotes_v1.codes : [];
+      if (remoteIds.length > 0) {
+        const mergedIds = Array.from(new Set([...Array.from(getDeletedQuoteIds()), ...remoteIds]));
+        localStorage.setItem(DELETED_QUOTE_IDS_KEY, JSON.stringify(mergedIds));
+      }
+      if (remoteCodes.length > 0) {
+        const mergedCodes = Array.from(new Set([
+          ...Array.from(getDeletedQuoteCodes()),
+          ...remoteCodes.map(c => String(c || '').trim().toUpperCase()).filter(c => c && !c.includes('006342') && !c.includes('6342'))
+        ]));
+        localStorage.setItem(DELETED_QUOTE_CODES_KEY, JSON.stringify(mergedCodes));
+      }
     }
   } catch (err) {
     console.warn('Erro ao aplicar estado sincronizado da nuvem:', err);

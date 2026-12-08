@@ -183,8 +183,10 @@ import {
   ensurePersistedImageUrl,
   getCorporateSession,
   signOutCorporateUser,
-  onCorporateAuthStateChange
+  onCorporateAuthStateChange,
+  subscribeToRealtimeSync
 } from './services/supabase';
+import { isValidUuid } from './utils/uuidUtils';
 import {
   healAndRecoverQuote,
   healAllQuotesBatch,
@@ -624,16 +626,19 @@ export const App: React.FC = () => {
           if (remoteSettings.googleAccountEmail && remoteSettings.googleAccountEmail.includes('infodesk.com.br')) {
             remoteSettings.googleAccountEmail = remoteSettings.googleAccountEmail.replace('@infodesk.com.br', '@infodesk.net.br');
           }
-          // Preserva a cotação do dólar definida localmente se o Supabase retornou o valor
-          // padrão (5.60), o que indica que a coluna está nula ou a migration não foi aplicada.
-          // Sem essa proteção, o F5 sempre reverteria o valor para 5.60.
-          const localDollarRate = localSettingsBeforeHydrate?.dailyDollarRate;
-          if (
-            localDollarRate &&
-            localDollarRate !== 5.60 &&
-            (!remoteSettings.dailyDollarRate || remoteSettings.dailyDollarRate === 5.60)
-          ) {
-            remoteSettings.dailyDollarRate = localDollarRate;
+          // Prioriza cotação do dólar da nuvem (company_settings ou app_sync_state) para unificar entre dispositivos
+          const remoteAppDollar = Number(remoteAppSyncState?.daily_dollar_rate_v1?.rate);
+          if ((!remoteSettings.dailyDollarRate || remoteSettings.dailyDollarRate === 5.60) && remoteAppDollar > 0) {
+            remoteSettings.dailyDollarRate = remoteAppDollar;
+          } else {
+            const localDollarRate = localSettingsBeforeHydrate?.dailyDollarRate;
+            if (
+              localDollarRate &&
+              localDollarRate !== 5.60 &&
+              (!remoteSettings.dailyDollarRate || remoteSettings.dailyDollarRate === 5.60)
+            ) {
+              remoteSettings.dailyDollarRate = localDollarRate;
+            }
           }
           setSettings(remoteSettings);
           saveSettings(remoteSettings, false);
@@ -1000,9 +1005,11 @@ export const App: React.FC = () => {
               return resultQuote;
             });
 
-            // Preserva propostas que existem apenas localmente e garante backup automático delas no Supabase
+            // Preserva apenas rascunhos locais que ainda NÃO existem no banco (ID local 'quote-...').
+            // Se já tinha UUID do Supabase e não veio mais do banco, foi excluído em outro dispositivo e deve sair daqui também!
             const localOnlyQuotes = prevQuotes.filter(lq => 
               !isQuoteDeleted(lq) &&
+              !isValidUuid(lq.id) &&
               !mergedRemote.some(rq => isSameQuote(rq, lq))
             );
             localOnlyQuotes.forEach(lq => {
@@ -2610,28 +2617,46 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteQuote = async (quoteToDelete: Quote) => {
-    // 1. Grava no tombstone permanente (tanto código quanto id)
-    if (quoteToDelete.code) {
-      recordDeletedQuoteCode(quoteToDelete.code, quoteToDelete.id);
-    }
-    if (quoteToDelete.id) {
-      recordDeletedQuoteId(quoteToDelete.id);
+    // Verifica se há outra proposta duplicada com o mesmo código para nunca apagar as duas juntas
+    const targetNormCode = quoteToDelete.code ? normalizeQuoteCode(quoteToDelete.code) : '';
+    const hasDuplicateSameCode = Boolean(
+      targetNormCode &&
+      quotes.some(q => q.id !== quoteToDelete.id && normalizeQuoteCode(q.code) === targetNormCode)
+    );
+
+    // 1. Grava no tombstone permanente (se for duplicada, registra apenas o ID específico)
+    if (hasDuplicateSameCode) {
+      if (quoteToDelete.id) {
+        recordDeletedQuoteId(quoteToDelete.id);
+      }
+    } else {
+      if (quoteToDelete.code) {
+        recordDeletedQuoteCode(quoteToDelete.code, quoteToDelete.id);
+      }
+      if (quoteToDelete.id) {
+        recordDeletedQuoteId(quoteToDelete.id);
+      }
     }
 
     setQuotes(prev => {
-      const next = prev.filter(q => q.id !== quoteToDelete.id && (!quoteToDelete.code || q.code !== quoteToDelete.code));
+      const next = hasDuplicateSameCode
+        ? prev.filter(q => q.id !== quoteToDelete.id)
+        : prev.filter(q => q.id !== quoteToDelete.id && (!quoteToDelete.code || q.code !== quoteToDelete.code));
       saveQuotes(next);
       return next;
     });
 
     // Se o orçamento excluído for o que estava ativo no rascunho/editor, reinicia para um novo
-    if (currentQuote.id === quoteToDelete.id || (quoteToDelete.code && currentQuote.code === quoteToDelete.code)) {
+    if (currentQuote.id === quoteToDelete.id || (!hasDuplicateSameCode && quoteToDelete.code && currentQuote.code === quoteToDelete.code)) {
       handleNewQuote();
     }
 
-    // 2. Remove permanentemente do Supabase (itens filhos em cascata + quote)
+    // 2. Remove permanentemente do Supabase (se houver duplicada com mesmo código, remove só pelo ID)
     try {
-      await deleteQuoteFromSupabase(quoteToDelete.code, quoteToDelete.id);
+      await deleteQuoteFromSupabase(
+        hasDuplicateSameCode ? undefined : quoteToDelete.code,
+        quoteToDelete.id
+      );
     } catch (err: any) {
       reportError(
         'Falha ao excluir orçamento do banco de dados',
@@ -3546,6 +3571,117 @@ export const App: React.FC = () => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [syncQuotesAutoInBackground]);
+
+  // Sincronização em tempo real (Supabase Realtime + fallback periódico) entre todos os dispositivos
+  useEffect(() => {
+    if (!authenticatedUserEmail || !isSupabaseConfigured) return;
+
+    const refreshQuotesAuthoritative = async () => {
+      try {
+        const remoteQuotes = await fetchAllQuotesFromSupabaseFull();
+        if (!remoteQuotes) return;
+        setQuotes(prev => {
+          const activeCode = normalizeQuoteCode(currentQuoteRef.current?.code);
+          const activeId = currentQuoteRef.current?.id;
+          const validRemote = remoteQuotes.filter(rq => !isQuoteDeleted(rq));
+          const remoteIds = new Set(validRemote.map(r => r.id).filter(Boolean));
+          const remoteCodes = new Set(validRemote.map(r => normalizeQuoteCode(r.code)).filter(Boolean));
+
+          const prevMap = new Map<string, Quote>();
+          prev.forEach(q => {
+            if (q.id) prevMap.set(q.id, q);
+          });
+
+          const nextList: Quote[] = validRemote.map(rq => {
+            if ((activeId && rq.id === activeId) || (activeCode && normalizeQuoteCode(rq.code) === activeCode)) {
+              return prevMap.get(rq.id) || rq;
+            }
+            const existing = prevMap.get(rq.id);
+            if (!existing) return rq;
+            return {
+              ...existing,
+              ...rq,
+              items: (rq.items && rq.items.length > 0) ? rq.items : existing.items
+            };
+          });
+
+          // Mantém apenas rascunhos locais que ainda não têm UUID no Supabase
+          prev.forEach(lq => {
+            const lqCode = normalizeQuoteCode(lq.code);
+            if (!isQuoteDeleted(lq) && !isValidUuid(lq.id) && !remoteIds.has(lq.id) && (!lqCode || !remoteCodes.has(lqCode))) {
+              nextList.push(lq);
+            }
+          });
+
+          saveQuotes(nextList);
+          return nextList;
+        });
+      } catch { /* ignore */ }
+    };
+
+    const unsubscribe = subscribeToRealtimeSync({
+      onQuotesChanged: refreshQuotesAuthoritative,
+      onProductsChanged: async () => {
+        try {
+          const remoteProds = await fetchProductsFromSupabase();
+          if (remoteProds && remoteProds.length > 0) {
+            setProducts(prev => {
+              const merged = mergeRemoteProductsWithLocal(remoteProds.filter(p => !isProductDeleted(p)), prev);
+              saveProducts(merged);
+              return merged;
+            });
+          }
+        } catch { /* ignore */ }
+      },
+      onSettingsChanged: async () => {
+        try {
+          const remoteSet = await fetchCompanySettingsFromSupabase();
+          if (remoteSet) {
+            setSettings(remoteSet);
+            saveSettings(remoteSet, false);
+          }
+        } catch { /* ignore */ }
+      },
+      onCompaniesChanged: async () => {
+        try {
+          const remoteComps = await fetchClientCompaniesFromSupabase();
+          if (remoteComps) {
+            setClientCompanies(remoteComps);
+            saveClientCompanies(remoteComps);
+          }
+        } catch { /* ignore */ }
+      },
+      onAppSyncChanged: async () => {
+        try {
+          const state = await fetchAllAppSyncStateFromSupabase();
+          if (state) {
+            applyRemoteAppSyncState(state);
+            const rate = Number(state?.daily_dollar_rate_v1?.rate);
+            if (rate > 0) {
+              setSettings(prev => {
+                if (prev.dailyDollarRate === rate) return prev;
+                const next = { ...prev, dailyDollarRate: rate };
+                saveSettings(next, false);
+                return next;
+              });
+            }
+          }
+        } catch { /* ignore */ }
+      }
+    });
+
+    // Fallback leve a cada 60s caso alguma tabela ainda não esteja na publication Realtime
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshQuotesAuthoritative();
+      }
+    }, 60000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(intervalId);
+    };
+  }, [authenticatedUserEmail]);
 
   const handleRefreshQuotesFromCloud = useCallback(async () => {
     try {
