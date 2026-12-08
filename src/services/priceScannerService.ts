@@ -177,9 +177,9 @@ export async function fetchGeminiWithTimeout(
           };
         }
 
-        // Se o proxy falhou com outro erro (ex: 413 Payload Too Large, 500, 502, 504) e temos chave direta do usuário,
-        // NÃO aborte aqui: permita que o código prossiga para o fallback direto no navegador!
-        if (!keyFromUrl) {
+        // Se o proxy falhou e não há chave válida do usuário (apenas 'proxy' ou vazio), não tenta chamada direta inválida
+        const isUsableClientKey = Boolean(keyFromUrl && keyFromUrl !== 'proxy' && /^[A-Za-z0-9_-]{30,70}$/.test(keyFromUrl));
+        if (!isUsableClientKey) {
           return { 
             ok: false, 
             status: proxyRes.status, 
