@@ -178,7 +178,7 @@ export async function fetchGeminiWithTimeout(
         }
 
         // Se o proxy falhou e não há chave válida do usuário (apenas 'proxy' ou vazio), não tenta chamada direta inválida
-        const isUsableClientKey = Boolean(keyFromUrl && keyFromUrl !== 'proxy' && /^[A-Za-z0-9_-]{30,70}$/.test(keyFromUrl));
+        const isUsableClientKey = Boolean(keyFromUrl && keyFromUrl !== 'proxy' && /^[A-Za-z0-9._-]{30,120}$/.test(keyFromUrl));
         if (!isUsableClientKey) {
           return { 
             ok: false, 

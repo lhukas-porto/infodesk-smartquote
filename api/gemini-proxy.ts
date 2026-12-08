@@ -120,7 +120,7 @@ export default async function handler(req: any, res: any) {
     // A chave é obtida prioritariamente das variáveis secretas de ambiente do servidor
     // Apenas se o usuário fornecer uma chave formatada e válida via body, permite fallback
     const rawClientKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-    const isValidClientKey = /^[A-Za-z0-9_-]{30,70}$/.test(rawClientKey);
+    const isValidClientKey = /^[A-Za-z0-9._-]{30,120}$/.test(rawClientKey);
 
     const serverKey = (process.env.GEMINI_API_KEY || '').trim();
     const candidateKeys = Array.from(new Set([
