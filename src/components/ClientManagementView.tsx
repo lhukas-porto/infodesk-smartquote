@@ -116,10 +116,9 @@ const CompanyLogoBadge: React.FC<{
   return (
     <div
       onClick={onClick}
-      title={title || (onClick ? 'Clique para alterar o ícone da empresa' : undefined)}
-      className={`${sizeClasses} rounded-full border flex items-center justify-center font-bold font-mono shrink-0 shadow-2xs overflow-hidden ${avatarColor} ${interactiveClasses} ${className}`}
+      title={title || (onClick ? 'Clique para adicionar o ícone da empresa' : undefined)}
+      className={`${sizeClasses} rounded-full border border-slate-200/90 bg-white flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ${interactiveClasses} ${className}`}
     >
-      <span>{initials}</span>
       {onClick && (
         <div className="absolute inset-0 bg-slate-900/45 opacity-0 group-hover/logo:opacity-100 transition flex items-center justify-center">
           <Camera className={`${size === 'xs' ? 'w-3 h-3' : 'w-4 h-4'} text-white drop-shadow-sm`} />

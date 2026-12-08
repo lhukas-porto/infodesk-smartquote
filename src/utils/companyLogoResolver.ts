@@ -226,76 +226,41 @@ export const getCandidateLogosForDomain = (domain: string): string[] => {
 };
 
 export const resolveCompanyCandidates = (comp: Partial<ClientCompany> & { name?: string; website?: string }): string[] => {
-  const candidates: string[] = [];
+  const hasWebsite = Boolean(comp.website && comp.website.trim());
+  const hasLogoUrl = Boolean(comp.logoUrl && comp.logoUrl.trim());
 
+  // Regra do Lucas: se não tiver site nos dados da empresa (nem ícone personalizado), deixa o ícone em branco
+  if (!hasWebsite && !hasLogoUrl) {
+    return [];
+  }
+
+  const candidates: string[] = [];
   const cleanName = (comp.name || '').toLowerCase().trim().replace(/^(ao|à|a|para)\s+/i, '');
 
-  // 0. Mapeamento direto de logos por nome
-  for (const [key, logoUrl] of Object.entries(KNOWN_COMPANY_DIRECT_LOGOS)) {
-    if (cleanName.includes(key)) {
-      candidates.push(logoUrl);
-    }
-  }
-
-  // 1. Se informou o site da empresa (ex: bsb.aero, ubec.edu.br ou www.empresa.com.br)
-  if (comp.website && comp.website.trim()) {
-    const domain = extractCleanDomain(comp.website);
-    if (domain && domain.includes('.')) {
-      candidates.push(...getCandidateLogosForDomain(domain));
-      if (KNOWN_COMPANY_DOMAINS[domain]) {
-        candidates.push(...getCandidateLogosForDomain(KNOWN_COMPANY_DOMAINS[domain]));
-      }
-    }
-  }
-
-  // 2. Se informou uma URL de logo direta ou digitou domínio
-  if (comp.logoUrl && comp.logoUrl.trim()) {
-    const trimmed = comp.logoUrl.trim();
+  // 1. Se informou uma URL de logo direta ou digitou domínio
+  if (hasLogoUrl) {
+    const trimmed = comp.logoUrl!.trim();
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      candidates.unshift(trimmed);
+      candidates.push(trimmed);
     } else if (trimmed.includes('.')) {
       candidates.push(...getCandidateLogosForDomain(trimmed));
     }
   }
 
-  // 3. Dicionário de domínios conhecidos por nome
-  for (const [key, domain] of Object.entries(KNOWN_COMPANY_DOMAINS)) {
-    if (cleanName.includes(key)) {
-      candidates.push(...getCandidateLogosForDomain(domain));
-    }
-  }
-
-  // 4. Extração de domínio corporativo a partir dos e-mails dos contatos
-  if (comp.contacts && comp.contacts.length > 0) {
-    const publicDomains = new Set([
-      'gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com', 'yahoo.com.br', 
-      'bol.com.br', 'uol.com.br', 'live.com', 'icloud.com'
-    ]);
-    for (const ct of comp.contacts) {
-      if (ct.email && ct.email.includes('@')) {
-        const domain = ct.email.split('@')[1]?.toLowerCase().trim();
-        if (domain && !publicDomains.has(domain)) {
-          candidates.push(...getCandidateLogosForDomain(domain));
-        }
+  // 2. Se informou o site da empresa (ex: bsb.aero, ubec.edu.br ou www.empresa.com.br)
+  if (hasWebsite) {
+    for (const [key, logoUrl] of Object.entries(KNOWN_COMPANY_DIRECT_LOGOS)) {
+      if (cleanName.includes(key)) {
+        candidates.push(logoUrl);
       }
     }
-  }
 
-  // 5. Fallback inteligente para termos únicos
-  const words = cleanName.split(/\s+/).filter(Boolean);
-  if (words.length === 1 && words[0].length >= 3) {
-    const slug = words[0].replace(/[^a-z0-9]/gi, '');
-    candidates.push(...getCandidateLogosForDomain(`${slug}.com.br`));
-  }
-
-  // 6. Fallback inteligente para nomes corporativos compostos (ex: "Grupo Paulo Octávio" -> "paulooctavio.com.br")
-  const corporateStopWords = new Set(['grupo', 'holding', 'cia', 'empresa', 'instituto', 'fundacao', 'fundação', 'associacao', 'associação', 'brasil', 'do', 'da', 'de', 'e']);
-  const meaningfulWords = words.filter(w => !corporateStopWords.has(w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
-  if (meaningfulWords.length >= 1 && meaningfulWords.length <= 3) {
-    const combinedSlug = meaningfulWords.map(w => w.replace(/[^a-z0-9]/gi, '')).join('');
-    if (combinedSlug.length >= 4) {
-      candidates.push(...getCandidateLogosForDomain(`${combinedSlug}.com.br`));
-      candidates.push(...getCandidateLogosForDomain(`${combinedSlug}.com`));
+    const domain = extractCleanDomain(comp.website!);
+    if (domain && domain.includes('.')) {
+      candidates.push(...getCandidateLogosForDomain(domain));
+      if (KNOWN_COMPANY_DOMAINS[domain]) {
+        candidates.push(...getCandidateLogosForDomain(KNOWN_COMPANY_DOMAINS[domain]));
+      }
     }
   }
 
