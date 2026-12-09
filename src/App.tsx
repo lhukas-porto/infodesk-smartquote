@@ -191,6 +191,7 @@ import {
   healAndRecoverQuote,
   healAllQuotesBatch,
   areLegitimateQuoteItems,
+  areOnlySyntheticConsolidatedItems,
   isLegitimateQuoteItem
 } from './services/quoteHealingService';
 import { 
@@ -3216,7 +3217,7 @@ export const App: React.FC = () => {
 
   const resolveQuoteItems = async (q: Quote, localQuotes: Quote[]): Promise<QuoteItem[]> => {
     const isValidRealItems = (itList?: QuoteItem[] | null): boolean => {
-      return areLegitimateQuoteItems(itList);
+      return areLegitimateQuoteItems(itList) && !areOnlySyntheticConsolidatedItems(itList);
     };
 
     // 1. Já possui itens reais na memória
@@ -3268,7 +3269,7 @@ export const App: React.FC = () => {
     if (hasFinancials) {
       try {
         const healedRes = await healAndRecoverQuote(q, localQuotes, emails);
-        if (isValidRealItems(healedRes.quote.items)) {
+        if (areLegitimateQuoteItems(healedRes.quote.items)) {
           return healedRes.quote.items;
         }
       } catch (healErr) {

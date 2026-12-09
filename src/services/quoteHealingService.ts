@@ -54,6 +54,18 @@ export function isLegitimateQuoteItem(it: QuoteItem | null | undefined): boolean
   return false;
 }
 
+export function isSyntheticConsolidatedItem(it: QuoteItem | null | undefined): boolean {
+  if (!it || typeof it !== 'object') return false;
+  const id = String(it.id || '');
+  const desc = String(it.description || '');
+  return id.startsWith('item-healed-') || desc.startsWith('Item consolidado da proposta:');
+}
+
+export function areOnlySyntheticConsolidatedItems(items: QuoteItem[] | null | undefined): boolean {
+  if (!items || !Array.isArray(items) || items.length === 0) return false;
+  return items.every(isSyntheticConsolidatedItem);
+}
+
 export function areLegitimateQuoteItems(items: QuoteItem[] | null | undefined): boolean {
   if (!items || !Array.isArray(items) || items.length === 0) return false;
   return items.some(isLegitimateQuoteItem);
@@ -169,8 +181,8 @@ export async function healAndRecoverQuote(
 ): Promise<{ quote: Quote; healed: boolean; source?: string }> {
   if (!quote) return { quote, healed: false };
 
-  // Se já possui itens legítimos, apenas garante backups persistentes
-  if (areLegitimateQuoteItems(quote.items)) {
+  // Se já possui itens legítimos REAIS (não apenas item sintético consolidado), apenas garante backups persistentes
+  if (areLegitimateQuoteItems(quote.items) && !areOnlySyntheticConsolidatedItems(quote.items)) {
     if (quote.code) saveQuoteItemsBackup(quote.code, quote.items);
     if (quote.id) saveQuoteItemsBackup(quote.id, quote.items);
     return { quote, healed: false };
@@ -184,10 +196,10 @@ export async function healAndRecoverQuote(
 
   console.warn(`[QuoteHealer] Detectada proposta com valores financeiros mas sem itens: [${quote.code || quote.id}] - R$ ${quote.totalAmount}. Iniciando recuperação...`);
 
-  // 1. Tentar recuperar de backups do localStorage por código ou id
+  // 1. Tentar recuperar de backups do localStorage por código ou id (ignorando placeholders sintéticos)
   if (quote.code) {
     const backupCode = getQuoteItemsBackup(quote.code);
-    if (areLegitimateQuoteItems(backupCode)) {
+    if (areLegitimateQuoteItems(backupCode) && !areOnlySyntheticConsolidatedItems(backupCode)) {
       console.log(`[QuoteHealer] Itens recuperados do backup local pelo código ${quote.code}!`);
       const healedQuote: Quote = { ...quote, items: backupCode! };
       if (quote.id) saveQuoteItemsBackup(quote.id, backupCode!);
@@ -197,7 +209,7 @@ export async function healAndRecoverQuote(
 
   if (quote.id) {
     const backupId = getQuoteItemsBackup(quote.id);
-    if (areLegitimateQuoteItems(backupId)) {
+    if (areLegitimateQuoteItems(backupId) && !areOnlySyntheticConsolidatedItems(backupId)) {
       console.log(`[QuoteHealer] Itens recuperados do backup local pelo ID ${quote.id}!`);
       const healedQuote: Quote = { ...quote, items: backupId! };
       if (quote.code) saveQuoteItemsBackup(quote.code, backupId!);
@@ -205,13 +217,13 @@ export async function healAndRecoverQuote(
     }
   }
 
-  // 2. Tentar recuperar de outra cópia em allQuotes
+  // 2. Tentar recuperar de outra cópia em allQuotes (ignorando placeholders sintéticos)
   if (allQuotes && Array.isArray(allQuotes)) {
     const matched = allQuotes.find(q => 
       (q.code && quote.code && q.code.trim().toUpperCase() === quote.code.trim().toUpperCase()) ||
       (q.id && quote.id && q.id === quote.id)
     );
-    if (matched && areLegitimateQuoteItems(matched.items)) {
+    if (matched && areLegitimateQuoteItems(matched.items) && !areOnlySyntheticConsolidatedItems(matched.items)) {
       console.log(`[QuoteHealer] Itens recuperados da lista de cotações em memória!`);
       const healedQuote: Quote = { ...quote, items: matched.items };
       if (quote.code) saveQuoteItemsBackup(quote.code, matched.items);
@@ -255,9 +267,8 @@ export async function healAndRecoverQuote(
     items: reconstitutedList
   };
 
-  if (quote.code) saveQuoteItemsBackup(quote.code, reconstitutedList);
-  if (quote.id) saveQuoteItemsBackup(quote.id, reconstitutedList);
-
+  // NUNCA grava placeholder sintético no backup local nem no Supabase,
+  // para não envenenar futuras tentativas de recuperação dos itens reais.
   return { quote: healedQuote, healed: true, source: 'financial_reconstitution' };
 }
 
@@ -277,16 +288,19 @@ export async function healAllQuotesBatch(
   const healedList: Quote[] = [];
 
   for (const q of quotes) {
-    const hasItems = areLegitimateQuoteItems(q.items);
+    const hasRealItems = areLegitimateQuoteItems(q.items) && !areOnlySyntheticConsolidatedItems(q.items);
     const hasFinancials = Number(q.totalCost || 0) > 0 || Number(q.totalAmount || 0) > 0;
 
-    if (!hasItems && hasFinancials) {
+    if (!hasRealItems && hasFinancials) {
       const res = await healAndRecoverQuote(q, quotes, emails);
       if (res.healed) {
         healedList.push(res.quote);
         healedCount++;
-        // Sincroniza em background no Supabase para nunca mais perder
-        syncQuoteToSupabase(res.quote).catch(() => {});
+        // Só sincroniza no Supabase e persiste se recuperou itens REAIS;
+        // NUNCA sobrescrever itens reais no banco com placeholder sintético!
+        if (res.source !== 'financial_reconstitution') {
+          syncQuoteToSupabase(res.quote).catch(() => {});
+        }
         continue;
       }
     }

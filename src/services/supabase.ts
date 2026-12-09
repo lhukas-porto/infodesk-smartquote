@@ -4,6 +4,7 @@ import { deduplicateCompanyContacts, saveProductImageToCache, findProductImageIn
 import { extractStoreNameFromUrl, normalizeSearchText, normalizeToOfficialCategory, formatProposalValidityText, normalizeQuoteCode } from '../utils/aiEmailParser';
 import { sanitizeToUuid, isValidUuid } from '../utils/uuidUtils';
 import { reportError } from './errorReporter';
+import { areOnlySyntheticConsolidatedItems } from './quoteHealingService';
 
 // Chaves de conexão com o Supabase da Infodesk
 // Acesso estático direto às variáveis de ambiente do Vite (essencial para substituição no build)
@@ -890,6 +891,22 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
     if (uniqueItemsPayload.length === 0) {
       console.warn('[Supabase] Payload sem itens válidos após deduplicação.');
       return;
+    }
+
+    // Proteção Anti-Sobrescrita: se a cotação em memória só possui placeholder sintético
+    // ("Item consolidado da proposta: ..."), verifica antes se o banco já possui itens reais
+    // e aborta qualquer deleção/substituição para jamais apagar múltiplos itens originais.
+    if (areOnlySyntheticConsolidatedItems(quote.items) && (quote.id || quote.code)) {
+      try {
+        const existingRemote = await fetchQuoteItemsByQuoteId(quote.id, quote.code);
+        if (existingRemote && existingRemote.length > 0 && !areOnlySyntheticConsolidatedItems(existingRemote)) {
+          console.warn(`[Supabase] Proteção anti-sobrescrita: proposta [${quote.code || quote.id}] já possui ${existingRemote.length} itens reais no banco. Bloqueada gravação de placeholder sintético.`);
+          return;
+        }
+      } catch (guardErr) {
+        console.warn('[Supabase] Erro ao checar itens existentes antes de gravar placeholder sintético; abortando gravação para preservar dados:', guardErr);
+        return;
+      }
     }
 
     // 1. Tentar persistência atômica via Stored Procedure RPC save_quote_atomic
