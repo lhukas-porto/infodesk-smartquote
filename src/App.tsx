@@ -2832,15 +2832,20 @@ export const App: React.FC = () => {
       if (quoteToSave.code) saveQuoteItemsBackup(quoteToSave.code, quoteToSave.items);
       if (quoteToSave.id) saveQuoteItemsBackup(quoteToSave.id, quoteToSave.items);
     }
-    saveCurrentDraftQuote(quoteToSave);
-
-    setCurrentQuote(quoteToSave);
     setQuotes(prev => {
       const filtered = prev.filter(q => q.id !== quoteToSave.id && q.code !== quoteToSave.code);
       const next = [quoteToSave, ...filtered];
       saveQuotes(next);
       return next;
     });
+
+    // Limpa a cotação ativa para um novo rascunho em branco após envio por e-mail
+    // (impede que próximos produtos do Scanner IA ou Catálogo sejam inseridos na proposta já enviada)
+    setEditingHistoricalQuoteId(null);
+    editingHistoricalQuoteIdRef.current = null;
+    const freshBlank = createCleanBlankQuote();
+    setCurrentQuote(freshBlank);
+    saveCurrentDraftQuote(freshBlank);
 
     try {
       await syncQuoteToSupabase(quoteToSave);
@@ -2917,7 +2922,12 @@ export const App: React.FC = () => {
   const handleAddMultipleWebSearchItemsToQuote = (itemsToAppend: Partial<QuoteItem>[]) => {
     if (!itemsToAppend || itemsToAppend.length === 0) return;
 
-    if (currentQuote.items.length === 0) {
+    const isFinalizedAndNotEditing = !editingHistoricalQuoteIdRef.current && (
+      (currentQuote.status && currentQuote.status !== 'draft') ||
+      Boolean(currentQuote.sentAt)
+    );
+
+    if (currentQuote.items.length === 0 || isFinalizedAndNotEditing) {
       handleStartNewQuoteWithItems(itemsToAppend);
       return;
     }
@@ -3112,6 +3122,30 @@ export const App: React.FC = () => {
   };
 
   const handleAddProductToQuote = (product: Product) => {
+    const isFinalizedAndNotEditing = !editingHistoricalQuoteIdRef.current && (
+      (currentQuote.status && currentQuote.status !== 'draft') ||
+      Boolean(currentQuote.sentAt)
+    );
+
+    if (isFinalizedAndNotEditing) {
+      handleStartNewQuoteWithItems([{
+        productId: product.id,
+        name: product.name,
+        description: product.description,
+        partNumber: product.partNumber || '',
+        ncm: product.ncm || '',
+        imageUrl: product.imageUrl || '',
+        showImage: Boolean(product.imageUrl),
+        quantity: 1,
+        unit: product.unit || 'Un.',
+        costPrice: product.costPrice,
+        dollarPrice: product.dollarPrice,
+        dollarSurchargePercent: product.dollarSurchargePercent,
+        sourceUrl: product.sourceUrl || `https://www.google.com/search?q=${encodeURIComponent(product.name)}`
+      }]);
+      return;
+    }
+
     const markup = settings.defaultMarkupPercent ?? 23.5;
     const tax = settings.defaultTaxPercent ?? 9.02;
     const shipping = settings.defaultShippingCost ?? 0;
@@ -3931,7 +3965,7 @@ export const App: React.FC = () => {
             onAddMultipleToQuote={handleAddMultipleWebSearchItemsToQuote}
             onStartNewQuoteWithItems={handleStartNewQuoteWithItems}
             onSaveToCatalog={handleSaveProductToCatalog}
-            quoteItemsCount={currentQuote.items.length}
+            quoteItemsCount={(!editingHistoricalQuoteId && ((currentQuote.status && currentQuote.status !== 'draft') || Boolean(currentQuote.sentAt))) ? 0 : currentQuote.items.length}
             onNavigateToQuote={() => setActiveTab('builder')}
             onUpdateQuoteItem={handleUpdateQuoteItemFromScanner}
             isVisible={activeTab === 'websearch'}
