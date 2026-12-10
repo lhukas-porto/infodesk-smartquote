@@ -24,7 +24,8 @@ import { Quote, ClientCompany, Product } from '../types';
 import { 
   formatCompanyPrefix, 
   resolveSupplierName,
-  normalizeToOfficialCategory 
+  normalizeToOfficialCategory,
+  normalizeQuoteCode
 } from '../utils/aiEmailParser';
 import { getClientCompanies } from '../utils/storage';
 import { parseQuoteTimestamp, isSameDay, updateDraftQuotesToToday } from '../utils/dateUtils';
@@ -161,7 +162,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigateToBuilder,
   onOpenQuote
 }) => {
-  const [period, setPeriod] = useState<DatePeriodFilter>('all');
+  const [period, setPeriod] = useState<DatePeriodFilter>('thisMonth');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
 
@@ -239,9 +240,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return quotes;
   }, [quotes, period, customStartDate, customEndDate]);
 
-  // Cálculos de KPIs Estratégicos e Analíticos
+  // Cálculos de KPIs Estratégicos e Analíticos (com deduplicação de propostas e lucro líquido real)
   const stats = useMemo(() => {
-    const totalQuotes = filteredQuotes.length;
+    // Deduplica propostas pelo código normalizado ou ID para jamais somar duplicatas no BI
+    const dedupMap = new Map<string, Quote>();
+    for (const q of filteredQuotes) {
+      const normCode = normalizeQuoteCode(q.code);
+      const key = normCode || q.id || '';
+      if (!key) continue;
+      const prev = dedupMap.get(key);
+      if (!prev) {
+        dedupMap.set(key, q);
+      } else {
+        const prevTs = prev.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
+        const currTs = q.updatedAt ? new Date(q.updatedAt).getTime() : 0;
+        if (currTs >= prevTs) {
+          dedupMap.set(key, q);
+        }
+      }
+    }
+    const uniqueQuotes = Array.from(dedupMap.values());
+
+    const totalQuotes = uniqueQuotes.length;
     let totalQuotedAmount = 0;
     let totalApprovedAmount = 0;
     let totalApprovedCost = 0;
@@ -257,7 +277,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const supplierMap: Record<string, { supplier: string; itemCount: number; totalAmount: number; quoteCount: number }> = {};
     const categoryMap: Record<string, { category: string; itemCount: number; totalAmount: number }> = {};
 
-    for (const q of filteredQuotes) {
+    for (const q of uniqueQuotes) {
       const amt = q.totalAmount || 0;
       totalQuotedAmount += amt;
       totalMarginSum += (q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 0);
@@ -265,9 +285,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const status = q.status || 'draft';
       const isApproved = status === 'approved';
 
+      let quoteApprovedRevenue = 0;
+      let quoteApprovedRealCost = 0;
+      let quoteHasApprovedItems = false;
+
       if (isApproved) {
-        approvedCount++;
-        totalApprovedAmount += amt;
+        if (q.items && q.items.length > 0) {
+          const approvedItems = q.items.filter(it => !(it.approved === false && it.approvedQuantity === 0));
+          if (approvedItems.length > 0) {
+            quoteHasApprovedItems = true;
+            for (const it of approvedItems) {
+              const qty = (it.approvedQuantity !== undefined && it.approvedQuantity > 0)
+                ? it.approvedQuantity
+                : (it.quantity > 0 ? it.quantity : 1);
+              const itemRev = (it.unitPrice && it.unitPrice > 0)
+                ? (it.unitPrice * qty)
+                : (it.totalPrice || 0);
+              const itemCost = (it.actualCostPrice !== undefined && Number(it.actualCostPrice) > 0)
+                ? Number(it.actualCostPrice)
+                : ((it.costPrice || 0) * qty);
+              const itemShip = it.actualShippingCost !== undefined
+                ? Number(it.actualShippingCost)
+                : ((it.shippingCost ?? q.globalShipping ?? 0) * qty);
+              const itemTaxPct = it.actualTaxPercent ?? it.taxPercent ?? q.globalTaxPercent ?? 9.1;
+              const itemTax = itemRev * (itemTaxPct / 100);
+
+              quoteApprovedRevenue += itemRev;
+              quoteApprovedRealCost += (itemCost + itemShip + itemTax);
+            }
+          }
+        } else if ((q.approvedTotalAmount ?? amt) > 0) {
+          quoteHasApprovedItems = true;
+          quoteApprovedRevenue = q.approvedTotalAmount !== undefined ? Number(q.approvedTotalAmount) : amt;
+          const markup = q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 35;
+          const estProdCost = markup > 0 ? quoteApprovedRevenue / (1 + (markup / 100)) : quoteApprovedRevenue;
+          const estTax = q.totalTaxes !== undefined && q.totalTaxes > 0 ? Number(q.totalTaxes) : (quoteApprovedRevenue * ((q.globalTaxPercent ?? 9.1) / 100));
+          const estShip = Number(q.totalShipping || 0);
+          quoteApprovedRealCost = estProdCost + estShip + estTax;
+        }
+
+        if (quoteApprovedRevenue <= 0 && q.approvedTotalAmount && q.approvedTotalAmount > 0) {
+          quoteApprovedRevenue = Number(q.approvedTotalAmount);
+        }
+
+        if (quoteHasApprovedItems && quoteApprovedRevenue > 0) {
+          approvedCount++;
+          totalApprovedAmount += quoteApprovedRevenue;
+          totalApprovedCost += quoteApprovedRealCost;
+        } else {
+          sentCount++;
+        }
       } else if (status === 'sent') {
         sentCount++;
       } else if (status === 'negotiating') {
@@ -285,8 +352,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
       clientMap[clientName].count++;
       clientMap[clientName].totalAmount += amt;
-      if (isApproved) {
-        clientMap[clientName].approvedAmount += amt;
+      if (isApproved && quoteHasApprovedItems) {
+        clientMap[clientName].approvedAmount += quoteApprovedRevenue;
       }
 
       // Custos e Mix por Fornecedor e Categoria Oficial
@@ -323,9 +390,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
 
       totalQuotedCost += quoteCost;
-      if (isApproved) {
-        totalApprovedCost += quoteCost;
-      }
     }
 
     const approvedGrossProfit = Math.max(0, totalApprovedAmount - totalApprovedCost);
@@ -599,7 +663,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatBRL(stats.totalApprovedAmount)}
           </div>
           <div className="text-[10px] text-emerald-600/80 font-medium mt-0.5 truncate font-mono">
-            {stats.approvedCount} pedidos fechados
+            {stats.approvedCount} pedidos fechados • {getPeriodLabel(period)}
           </div>
         </div>
 
