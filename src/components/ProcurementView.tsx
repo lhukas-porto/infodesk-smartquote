@@ -47,6 +47,9 @@ import {
   getRegisteredPaymentMethods, 
   saveRegisteredPaymentMethod,
   getDirectPurchases,
+  deduplicateDirectPurchases,
+  getDeletedDirectPurchaseIds,
+  saveDirectPurchases,
   saveOrUpdateDirectPurchase,
   deleteDirectPurchaseItem,
   getRegisteredUnits,
@@ -286,25 +289,36 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     window.addEventListener('infodesk_product_images_updated', handleImagesUpdated);
     window.addEventListener('infodesk_products_changed', handleProductsChanged);
 
-    // Carrega compras diretas da nuvem ao abrir a Central de Compras
+    // Carrega compras diretas da nuvem ao abrir a Central de Compras (preservando status 'purchased' local e removendo clones/excluídos)
     fetchDirectPurchasesFromSupabase().then(remoteItems => {
       if (remoteItems && remoteItems.length > 0) {
+        const deletedIds = getDeletedDirectPurchaseIds();
         setDirectPurchases(prev => {
           const map = new Map<string, ProcurementItem>();
-          remoteItems.forEach(i => map.set(i.id, i));
-          prev.forEach(i => {
-            if (!map.has(i.id)) map.set(i.id, i);
+          remoteItems.forEach(i => {
+            if (!deletedIds.has(i.id) && !deletedIds.has(i.itemId || '')) {
+              map.set(i.id, i);
+            }
           });
-          const merged = Array.from(map.values());
-          try {
-            localStorage.setItem('infodesk_direct_purchases', JSON.stringify(merged));
-          } catch (e) {
-            console.warn('Erro ao atualizar cache local de compras diretas:', e);
-          }
+          prev.forEach(i => {
+            if (deletedIds.has(i.id) || deletedIds.has(i.itemId || '')) return;
+            const remote = map.get(i.id);
+            if (!remote) {
+              map.set(i.id, i);
+            } else if (i.purchaseStatus === 'purchased' && remote.purchaseStatus !== 'purchased') {
+              map.set(i.id, { ...remote, ...i, purchaseStatus: 'purchased' });
+            } else if (remote.purchaseStatus === 'purchased' && i.purchaseStatus !== 'purchased') {
+              map.set(i.id, { ...i, ...remote, purchaseStatus: 'purchased' });
+            }
+          });
+          const merged = deduplicateDirectPurchases(Array.from(map.values()));
+          saveDirectPurchases(merged, merged.length < remoteItems.length);
           return merged;
         });
       }
-    }).catch(() => {});
+    }).catch(err => {
+      reportError('Falha ao Carregar Compras Diretas do Supabase', err, 'ProcurementView - fetchDirectPurchasesFromSupabase');
+    });
 
     return () => {
       window.removeEventListener('infodesk_metadata_changed', handleMetaChanged);
@@ -856,16 +870,22 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
           });
         });
       } else {
-        const dpActualUrl = dp.actualPurchaseUrl || dp.sourceUrl;
+        const dpPurchaseRecord = findPurchasedProcurementRecord(purchasesMap, {
+          itemId: dp.itemId || dp.id,
+          name: dp.name,
+          quoteCode: dp.quoteCode
+        });
+        const isPurchased = dp.purchaseStatus === 'purchased' || dpPurchaseRecord?.purchaseStatus === 'purchased';
+        const effectiveStatus = isPurchased ? ('purchased' as const) : 'pending';
+        const dpActualUrl = dp.actualPurchaseUrl || dpPurchaseRecord?.actualPurchaseUrl || dp.sourceUrl;
         const detectedStore = extractStoreNameFromUrl(dpActualUrl);
-        const isPurchased = dp.purchaseStatus === 'purchased';
-        const effectiveActualSupplier = dp.actualSupplier || (isPurchased && detectedStore ? detectedStore : undefined);
+        const effectiveActualSupplier = dp.actualSupplier || dpPurchaseRecord?.actualSupplier || (isPurchased && detectedStore ? detectedStore : undefined);
         const effectiveSupplier = isPurchased 
-          ? (effectiveActualSupplier || dp.supplier || detectedStore || '')
+          ? (effectiveActualSupplier || dp.supplier || dpPurchaseRecord?.supplier || detectedStore || '')
           : (dp.supplier || '');
 
         const cachedDpImg = findProductImageInCache(dp.name, dp.partNumber);
-        const effectiveDpImageUrl = dp.imageUrl || matchedStock?.imageUrl || cachedDpImg;
+        const effectiveDpImageUrl = dp.imageUrl || dpPurchaseRecord?.imageUrl || matchedStock?.imageUrl || cachedDpImg;
 
         list.push({
           ...dp,
@@ -877,6 +897,15 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
           supplier: effectiveSupplier,
           actualSupplier: effectiveActualSupplier,
           actualPurchaseUrl: dpActualUrl,
+          purchaseStatus: effectiveStatus,
+          actualCostPrice: dp.actualCostPrice ?? dpPurchaseRecord?.actualCostPrice,
+          actualUnitCostPrice: dp.actualUnitCostPrice ?? dpPurchaseRecord?.actualUnitCostPrice,
+          actualShippingCost: dp.actualShippingCost ?? dpPurchaseRecord?.actualShippingCost,
+          shippingPending: dp.shippingPending ?? dpPurchaseRecord?.shippingPending,
+          paymentMethod: dp.paymentMethod || dpPurchaseRecord?.paymentMethod,
+          purchasedAt: dp.purchasedAt || dpPurchaseRecord?.purchasedAt,
+          purchaseNotes: dp.purchaseNotes || dpPurchaseRecord?.purchaseNotes,
+          actualTaxPercent: dp.actualTaxPercent ?? dpPurchaseRecord?.actualTaxPercent,
           isDirectPurchase: true
         });
       }

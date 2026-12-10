@@ -2148,26 +2148,83 @@ export const resetRegisteredPaymentMethods = (): string[] => {
 // ==========================================
 const DIRECT_PURCHASES_KEY = 'infodesk_direct_purchases';
 
-export const deduplicateDirectPurchases = (items: import('../types').ProcurementItem[]): import('../types').ProcurementItem[] => {
+export const deduplicateDirectPurchases = (
+  items: import('../types').ProcurementItem[],
+  removedCloneIdsOut?: string[]
+): import('../types').ProcurementItem[] => {
   if (!items || !Array.isArray(items)) return [];
-  const seenIds = new Set<string>();
-  const result: import('../types').ProcurementItem[] = [];
+  const deletedIds = getDeletedDirectPurchaseIds();
+  const byId = new Map<string, import('../types').ProcurementItem>();
+  const bySignature = new Map<string, string>(); // signature -> winning cleanId
 
-  for (const item of items) {
-    if (!item) continue;
-    let cleanId = sanitizeToUuid(item.id);
-    if (seenIds.has(cleanId)) {
-      cleanId = generateUuid();
+  const rankItem = (it: import('../types').ProcurementItem): number => {
+    let score = 0;
+    if (it.purchaseStatus === 'delivered') score += 200;
+    else if (it.purchaseStatus === 'purchased') score += 100;
+    if (it.actualCostPrice && it.actualCostPrice > 0) score += 20;
+    if (it.purchasedAt) score += 10;
+    if (it.clientOrderNumber) score += 5;
+    if (it.imageUrl) score += 2;
+    return score;
+  };
+
+  for (const raw of items) {
+    if (!raw) continue;
+    const cleanId = sanitizeToUuid(raw.id);
+    const cleanItemId = sanitizeToUuid(raw.itemId || cleanId);
+    if (deletedIds.has(raw.id) || deletedIds.has(cleanId) || deletedIds.has(cleanItemId)) {
+      continue;
     }
-    seenIds.add(cleanId);
-    result.push({
-      ...item,
+
+    const candidate: import('../types').ProcurementItem = {
+      ...raw,
       id: cleanId,
-      itemId: sanitizeToUuid(item.itemId || cleanId),
+      itemId: cleanItemId,
       description: ''
-    });
+    };
+
+    const existingById = byId.get(cleanId);
+    if (existingById) {
+      if (normalizeSearchText(existingById.name || '') === normalizeSearchText(candidate.name || '')) {
+        if (rankItem(candidate) >= rankItem(existingById)) {
+          byId.set(cleanId, { ...existingById, ...candidate, id: cleanId, itemId: cleanItemId });
+        }
+        continue;
+      } else {
+        // Itens com nomes distintos colidindo no mesmo ID: gera UUID único para preservar ambos sem erro 21000
+        let newUniqueId = generateUuid();
+        while (byId.has(newUniqueId)) newUniqueId = generateUuid();
+        candidate.id = newUniqueId;
+        candidate.itemId = sanitizeToUuid(raw.itemId && raw.itemId !== cleanId ? raw.itemId : newUniqueId);
+        byId.set(newUniqueId, candidate);
+        continue;
+      }
+    }
+
+    // Detecta clones gerados anteriormente com UUIDs diferentes para a mesma compra avulsa idêntica
+    const sig = !candidate.splitFromId
+      ? `${normalizeSearchText(candidate.name || '')}:::${normalizeSearchText(candidate.clientCompany || '')}:::${Number(candidate.quantity || 1)}:::${Number(candidate.quotedUnitPrice || 0).toFixed(2)}:::${String(candidate.approvedAt || '').slice(0, 10)}`
+      : '';
+
+    if (sig && bySignature.has(sig)) {
+      const winnerId = bySignature.get(sig)!;
+      const winner = byId.get(winnerId)!;
+      if (rankItem(candidate) > rankItem(winner)) {
+        byId.delete(winnerId);
+        byId.set(cleanId, candidate);
+        bySignature.set(sig, cleanId);
+        if (removedCloneIdsOut) removedCloneIdsOut.push(winnerId);
+      } else {
+        if (removedCloneIdsOut) removedCloneIdsOut.push(cleanId);
+      }
+      continue;
+    }
+
+    byId.set(cleanId, candidate);
+    if (sig) bySignature.set(sig, cleanId);
   }
-  return result;
+
+  return Array.from(byId.values());
 };
 
 export const getDirectPurchases = (): import('../types').ProcurementItem[] => {
@@ -2187,7 +2244,14 @@ export const getDirectPurchases = (): import('../types').ProcurementItem[] => {
 };
 
 export const saveDirectPurchases = (items: import('../types').ProcurementItem[], syncToCloud: boolean = true): void => {
-  const deduped = deduplicateDirectPurchases(items);
+  const removedCloneIds: string[] = [];
+  const deduped = deduplicateDirectPurchases(items, removedCloneIds);
+  if (removedCloneIds.length > 0 && syncToCloud) {
+    removedCloneIds.forEach(cloneId => {
+      recordDeletedDirectPurchaseId(cloneId);
+      deleteDirectPurchaseFromSupabase(cloneId).catch(() => {});
+    });
+  }
   try {
     localStorage.setItem(DIRECT_PURCHASES_KEY, JSON.stringify(deduped));
     if (typeof window !== 'undefined') {
