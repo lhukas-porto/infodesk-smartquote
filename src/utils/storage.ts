@@ -1355,11 +1355,17 @@ export const saveQuotes = (quotes: Quote[]): void => {
               itemNumber: it.itemNumber,
               quoteId: q.id,
               quoteCode: q.code,
+              productId: it.productId,
+              clientOrderNumber: it.clientOrderNumber || q.clientOrderNumber,
+              imageUrl: it.imageUrl,
               name: it.name,
               purchaseStatus: it.purchaseStatus,
               actualCostPrice: it.actualCostPrice,
               actualUnitCostPrice: it.actualUnitCostPrice,
               actualPurchaseUrl: it.actualPurchaseUrl,
+              actualSupplier: it.actualSupplier,
+              supplier: it.supplier,
+              quotedSupplier: it.quotedSupplier,
               actualShippingCost: it.actualShippingCost,
               shippingPending: it.shippingPending,
               paymentMethod: it.paymentMethod,
@@ -2600,6 +2606,7 @@ export const removePurchasedProcurementRecord = (
 
     keysToDelete.forEach(k => delete map[k]);
     localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(map));
+    syncAppSyncKeyToCloud('procurement_purchases_v1', map);
   } catch { /* noop */ }
 };
 
@@ -2685,10 +2692,10 @@ export const saveProcurementSplit = (
   },
   targetPartId?: string
 ): boolean => {
-  if (!originalItemId || originalQuantity <= 1) return false;
-  const firstQty = Math.floor(firstPartQty);
-  const secondQty = originalQuantity - firstQty;
-  if (firstQty < 1 || secondQty < 1) return false;
+  if (!originalItemId || originalQuantity <= 0) return false;
+  const firstQty = Number.isInteger(firstPartQty) ? firstPartQty : Number(firstPartQty.toFixed(3));
+  const secondQty = Number((originalQuantity - firstQty).toFixed(3));
+  if (firstQty <= 0 || secondQty <= 0) return false;
 
   try {
     const current = getProcurementSplits();
@@ -3210,6 +3217,9 @@ export const restoreCatalogFromQuotesAndBackups = (
       costPrice: Number(it.costPrice) || Number(it.unitPrice) || Number(it.actualCostPrice) || Number(it.actualUnitCostPrice) || 0,
       unit: it.unit || 'Un.',
       supplier: it.supplier || '',
+      sourceUrl: it.sourceUrl || '',
+      dollarPrice: it.dollarPrice,
+      dollarSurchargePercent: it.dollarSurchargePercent,
       stock: 0,
       imageUrl: (typeof img === 'string') ? img.trim() : '',
       lastUpdated: it.lastUpdated || new Date().toISOString()

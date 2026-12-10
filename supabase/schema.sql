@@ -441,6 +441,9 @@ BEGIN
     recipient_emails,
     cc_emails,
     sent_at,
+    client_order_number,
+    approved_at,
+    approved_total_amount,
     updated_at
   ) VALUES (
     v_code,
@@ -480,6 +483,9 @@ BEGIN
       ELSE ARRAY[]::TEXT[]
     END,
     CASE WHEN p_quote->>'sent_at' IS NOT NULL THEN (p_quote->>'sent_at')::TIMESTAMPTZ ELSE NULL END,
+    p_quote->>'client_order_number',
+    CASE WHEN p_quote->>'approved_at' IS NOT NULL THEN (p_quote->>'approved_at')::TIMESTAMPTZ ELSE NULL END,
+    (p_quote->>'approved_total_amount')::NUMERIC,
     NOW()
   )
   ON CONFLICT (code) DO UPDATE SET
@@ -510,7 +516,7 @@ BEGIN
     status = EXCLUDED.status,
     recipient_emails = EXCLUDED.recipient_emails,
     cc_emails = EXCLUDED.cc_emails,
-    sent_at = EXCLUDED.sent_at,
+    sent_at = COALESCE(EXCLUDED.sent_at, quotes.sent_at),
     client_order_number = COALESCE(EXCLUDED.client_order_number, quotes.client_order_number),
     approved_at = COALESCE(EXCLUDED.approved_at, quotes.approved_at),
     approved_total_amount = COALESCE(EXCLUDED.approved_total_amount, quotes.approved_total_amount),
@@ -523,6 +529,7 @@ BEGIN
   -- 3. Inserir novos itens se houver com dados de compra e aprovação
   IF p_items IS NOT NULL AND jsonb_array_length(p_items) > 0 THEN
     INSERT INTO quote_items (
+      id,
       quote_id,
       item_number,
       product_id,
@@ -531,6 +538,8 @@ BEGIN
       quantity,
       unit,
       cost_price,
+      dollar_price,
+      dollar_surcharge_percent,
       shipping_cost,
       tax_percent,
       markup_percent,
@@ -558,14 +567,17 @@ BEGIN
       client_order_number
     )
     SELECT
+      CASE WHEN (item->>'id') IS NOT NULL AND (item->>'id') ~ '^[0-9a-fA-F-]{36}$' THEN (item->>'id')::UUID ELSE gen_random_uuid() END,
       v_quote_id,
       COALESCE((item->>'item_number')::INTEGER, 1),
-      CASE WHEN (item->>'product_id') IS NOT NULL AND (item->>'product_id') ~ '^[0-9a-fA-F-]{36}$' THEN (item->>'product_id')::UUID ELSE NULL END,
+      CASE WHEN (item->>'product_id') IS NOT NULL AND (item->>'product_id') ~ '^[0-9a-fA-F-]{36}$' AND EXISTS (SELECT 1 FROM products p WHERE p.id = (item->>'product_id')::UUID) THEN (item->>'product_id')::UUID ELSE NULL END,
       item->>'name',
       COALESCE(item->>'description', ''),
       COALESCE((item->>'quantity')::INTEGER, 1),
       COALESCE(item->>'unit', 'Un.'),
       COALESCE((item->>'cost_price')::NUMERIC, 0),
+      CASE WHEN (item->>'dollar_price') IS NOT NULL THEN (item->>'dollar_price')::NUMERIC ELSE NULL END,
+      CASE WHEN (item->>'dollar_surcharge_percent') IS NOT NULL THEN (item->>'dollar_surcharge_percent')::NUMERIC ELSE NULL END,
       COALESCE((item->>'shipping_cost')::NUMERIC, 0),
       COALESCE((item->>'tax_percent')::NUMERIC, 6),
       COALESCE((item->>'markup_percent')::NUMERIC, 0),

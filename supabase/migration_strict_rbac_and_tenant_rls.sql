@@ -35,6 +35,8 @@ SET search_path = public, pg_temp
 AS $$
   SELECT (
     auth.role() = 'service_role' OR
+    (auth.role() = 'authenticated' AND LOWER(COALESCE(auth.jwt() ->> 'email', '')) = 'lucas@infodesk.net.br')
+  );
 $$;
 
 -- 3. Função de Segurança Auxiliar: Checagem de Usuário Corporativo Autorizado
@@ -49,9 +51,11 @@ AS $$
     auth.role() = 'service_role' OR
     is_smartquote_admin() OR
     (auth.role() = 'authenticated' AND (
-      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.com.br' OR
+      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.net.br' OR
+      LOWER(COALESCE(auth.jwt() ->> 'email', '')) LIKE '%@infodesk.com.br'
     ))
   );
+$$;
 
 -- 4. POLÍTICAS: company_settings (Configurações Fiscais e Globais da Empresa)
 DROP POLICY IF EXISTS "Allow authenticated read company_settings" ON company_settings;
@@ -282,14 +286,19 @@ BEGIN
     status = EXCLUDED.status,
     recipient_emails = CASE WHEN array_length(EXCLUDED.recipient_emails, 1) > 0 THEN EXCLUDED.recipient_emails ELSE quotes.recipient_emails END,
     cc_emails = CASE WHEN array_length(EXCLUDED.cc_emails, 1) > 0 THEN EXCLUDED.cc_emails ELSE quotes.cc_emails END,
-    approved_at = EXCLUDED.approved_at,
-    approved_total_amount = EXCLUDED.approved_total_amount,
+    approved_at = COALESCE(EXCLUDED.approved_at, quotes.approved_at),
+    approved_total_amount = COALESCE(EXCLUDED.approved_total_amount, quotes.approved_total_amount),
+    client_order_number = COALESCE(EXCLUDED.client_order_number, quotes.client_order_number),
+    sent_at = COALESCE(EXCLUDED.sent_at, quotes.sent_at),
     updated_at = NOW()
+  RETURNING id INTO v_quote_id;
+
   -- 2. Limpeza atômica e reinserção dos itens filhos da proposta
   IF v_quote_id IS NOT NULL THEN
     DELETE FROM quote_items WHERE quote_id = v_quote_id;
 
     INSERT INTO quote_items (
+      id,
       quote_id,
       item_number,
       product_id,
@@ -300,12 +309,16 @@ BEGIN
       ncm,
       unit,
       cost_price,
+      dollar_price,
+      dollar_surcharge_percent,
       markup_percent,
       tax_percent,
+      shipping_cost,
       unit_price,
       quantity,
       total_price,
       supplier,
+      image_url,
       source_url,
       show_image,
       approved,
@@ -323,9 +336,10 @@ BEGIN
       client_order_number
     )
     SELECT
+      CASE WHEN item->>'id' ~ '^[0-9a-fA-F-]{36}$' THEN (item->>'id')::UUID ELSE gen_random_uuid() END,
       v_quote_id,
       COALESCE((item->>'item_number')::INTEGER, (item->>'itemNumber')::INTEGER, 1),
-      CASE WHEN item->>'product_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (item->>'product_id')::UUID ELSE NULL END,
+      CASE WHEN item->>'product_id' ~ '^[0-9a-fA-F-]{36}$' AND EXISTS (SELECT 1 FROM products p WHERE p.id = (item->>'product_id')::UUID) THEN (item->>'product_id')::UUID ELSE NULL END,
       COALESCE(item->>'name', ''),
       COALESCE(item->>'description', ''),
       COALESCE(item->>'raw_search_query', item->>'name', ''),
@@ -333,19 +347,25 @@ BEGIN
       item->>'ncm',
       COALESCE(item->>'unit', 'Un.'),
       COALESCE((item->>'cost_price')::NUMERIC, (item->>'costPrice')::NUMERIC, 0),
+      (item->>'dollar_price')::NUMERIC,
+      (item->>'dollar_surcharge_percent')::NUMERIC,
       COALESCE((item->>'markup_percent')::NUMERIC, (item->>'markupPercent')::NUMERIC, 35),
       COALESCE((item->>'tax_percent')::NUMERIC, (item->>'taxPercent')::NUMERIC, 9.1),
       COALESCE((item->>'shipping_cost')::NUMERIC, (item->>'shippingCost')::NUMERIC, 0),
+      COALESCE((item->>'unit_price')::NUMERIC, (item->>'unitPrice')::NUMERIC, 0),
       COALESCE((item->>'quantity')::NUMERIC, 1),
       COALESCE((item->>'total_price')::NUMERIC, (item->>'totalPrice')::NUMERIC, 0),
       item->>'supplier',
       item->>'image_url',
+      item->>'source_url',
       COALESCE((item->>'show_image')::BOOLEAN, false),
       COALESCE((item->>'approved')::BOOLEAN, false),
+      (item->>'approved_quantity')::INTEGER,
       COALESCE(item->>'purchase_status', 'pending'),
       (item->>'actual_cost_price')::NUMERIC,
       (item->>'actual_unit_cost_price')::NUMERIC,
-      (item->>'actual_shipping_cost')::NUMERIC,
+      item->>'actual_purchase_url',
+      COALESCE((item->>'actual_shipping_cost')::NUMERIC, 0),
       COALESCE((item->>'shipping_pending')::BOOLEAN, false),
       item->>'payment_method',
       item->>'purchased_at',

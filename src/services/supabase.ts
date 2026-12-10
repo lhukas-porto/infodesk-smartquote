@@ -526,12 +526,22 @@ export async function searchQuotesInSupabase(searchQuery: string): Promise<Quote
     const quoteIds = quotesData.map((q: any) => q.id).filter(Boolean);
     let itemsData: any[] = [];
     if (quoteIds.length > 0) {
-      const { data: itRows } = await supabase
-        .from('quote_items')
-        .select('*')
-        .in('quote_id', quoteIds)
-        .order('item_number', { ascending: true });
-      if (itRows) itemsData = itRows;
+      const ITEM_PAGE = 500;
+      for (let off = 0; off < 10000; off += ITEM_PAGE) {
+        const { data: itRows, error: itErr } = await supabase
+          .from('quote_items')
+          .select('*')
+          .in('quote_id', quoteIds)
+          .order('item_number', { ascending: true })
+          .range(off, off + ITEM_PAGE - 1);
+        if (itErr) {
+          console.warn('[Supabase] Erro ao carregar itens na busca de cotações:', itErr);
+          break;
+        }
+        if (!itRows || itRows.length === 0) break;
+        itemsData.push(...itRows);
+        if (itRows.length < ITEM_PAGE) break;
+      }
     }
 
     const itemsByQuoteId: Record<string, QuoteItem[]> = {};
@@ -1087,6 +1097,7 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
 export async function persistQuoteItemPurchaseToSupabase(
   itemId: string,
   fields: {
+    quoteId?: string;
     purchaseStatus?: string;
     actualCostPrice?: number;
     actualUnitCostPrice?: number;
@@ -1119,15 +1130,26 @@ export async function persistQuoteItemPurchaseToSupabase(
     if (fields.actualSupplier) {
       updatePayload.supplier = fields.actualSupplier;
     }
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('quote_items')
       .update(updatePayload)
-      .eq('id', itemId);
+      .eq('id', itemId)
+      .select('id, quote_id');
     if (error) {
-      console.warn('[Supabase] Aviso ao atualizar status de compra direto em quote_items:', error.message);
+      reportError('Falha ao Gravar Compra no Banco (quote_items)', error, `Item ID: ${itemId}`);
+      return;
+    }
+    const targetQuoteId = fields.quoteId && isValidUuid(fields.quoteId)
+      ? fields.quoteId
+      : (data?.[0]?.quote_id && isValidUuid(data[0].quote_id) ? data[0].quote_id : undefined);
+    if (targetQuoteId) {
+      await supabase
+        .from('quotes')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', targetQuoteId);
     }
   } catch (err) {
-    console.warn('[Supabase] Erro ao persistir compra direta em quote_items:', err);
+    reportError('Erro de Rede ao Gravar Compra no Banco', err, `Item ID: ${itemId}`);
   }
 }
 
@@ -1968,7 +1990,7 @@ export async function fetchIncomingEmailsFromSupabase(): Promise<IncomingEmail[]
   try {
     const { data, error } = await supabase
       .from('incoming_emails')
-      .select('id, thread_id, sender_name, sender_company, sender_email, sender_phone, subject, date, snippet, body, delivery_location, unread, status, suggested_items')
+      .select('id, thread_id, sender_name, sender_company, sender_email, sender_phone, subject, date, snippet, body, body_html, delivery_location, unread, status, suggested_items')
       .order('date', { ascending: false })
       .limit(50);
 
@@ -2006,17 +2028,22 @@ export async function syncIncomingEmailsToSupabase(emails: IncomingEmail[]): Pro
       sender_name: e.senderName,
       sender_company: e.senderCompany,
       sender_email: e.senderEmail,
+      sender_phone: e.senderPhone || null,
       subject: e.subject,
       date: e.date,
       snippet: e.snippet || '',
       body: e.body || '',
+      body_html: e.bodyHtml || null,
       delivery_location: e.deliveryLocation || null,
       unread: e.unread ?? true,
       status: e.status || 'new',
       suggested_items: e.suggestedItems || []
     }));
 
-    await supabase.from('incoming_emails').upsert(payload);
+    const { error } = await supabase.from('incoming_emails').upsert(payload);
+    if (error) {
+      reportError('Falha ao Sincronizar E-mails no Banco', error, 'Supabase - incoming_emails');
+    }
   } catch (err) {
     console.warn('Erro ao sincronizar e-mails no Supabase:', err);
   }
@@ -2401,7 +2428,7 @@ export async function syncDirectPurchasesToSupabase(items: import('../types').Pr
         item_id: sanitizeToUuid(item.itemId || item.id),
         product_id: (item.productId && isValidUuid(item.productId)) ? item.productId : null,
         name: item.name,
-        description: null,
+        description: item.description || null,
         part_number: item.partNumber || null,
         ncm: item.ncm || null,
         image_url: item.imageUrl || null,

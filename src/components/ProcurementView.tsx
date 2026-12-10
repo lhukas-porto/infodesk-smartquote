@@ -294,6 +294,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       if (remoteItems && remoteItems.length > 0) {
         const deletedIds = getDeletedDirectPurchaseIds();
         setDirectPurchases(prev => {
+          let needsCloudSync = false;
           const map = new Map<string, ProcurementItem>();
           remoteItems.forEach(i => {
             if (!deletedIds.has(i.id) && !deletedIds.has(i.itemId || '')) {
@@ -305,14 +306,17 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
             const remote = map.get(i.id);
             if (!remote) {
               map.set(i.id, i);
-            } else if (i.purchaseStatus === 'purchased' && remote.purchaseStatus !== 'purchased') {
-              map.set(i.id, { ...remote, ...i, purchaseStatus: 'purchased' });
-            } else if (remote.purchaseStatus === 'purchased' && i.purchaseStatus !== 'purchased') {
-              map.set(i.id, { ...i, ...remote, purchaseStatus: 'purchased' });
+              needsCloudSync = true;
+            } else if ((i.purchaseStatus === 'purchased' || i.purchaseStatus === 'delivered') && remote.purchaseStatus !== 'purchased' && remote.purchaseStatus !== 'delivered') {
+              map.set(i.id, { ...remote, ...i, purchaseStatus: i.purchaseStatus });
+              needsCloudSync = true;
+            } else if ((remote.purchaseStatus === 'purchased' || remote.purchaseStatus === 'delivered') && i.purchaseStatus !== 'purchased' && i.purchaseStatus !== 'delivered') {
+              map.set(i.id, { ...i, ...remote, purchaseStatus: remote.purchaseStatus });
             }
           });
           const merged = deduplicateDirectPurchases(Array.from(map.values()));
-          saveDirectPurchases(merged, merged.length < remoteItems.length);
+          if (merged.length < remoteItems.length) needsCloudSync = true;
+          saveDirectPurchases(merged, needsCloudSync);
           return merged;
         });
       }
@@ -517,6 +521,31 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
   const handleReuniteSplit = (originalId: string) => {
     if (window.confirm('Deseja reunir os lotes fracionados de volta em um único item com a quantidade original?')) {
       removeProcurementSplit(originalId);
+      const targetQuote = quotes.find(q =>
+        (q.id && originalId.startsWith(`${q.id}_`)) ||
+        (q.code && originalId.startsWith(`${q.code}_`))
+      );
+      if (targetQuote) {
+        const cleanedItems = (targetQuote.items || []).map(it => {
+          const candBase = `${targetQuote.id || targetQuote.code}_${it.id}`;
+          if (candBase === originalId || (it.id && originalId.endsWith(`_${it.id}`))) {
+            const c = { ...it };
+            c.purchaseStatus = 'pending';
+            delete c.actualCostPrice;
+            delete c.actualUnitCostPrice;
+            delete c.actualShippingCost;
+            delete c.actualPurchaseUrl;
+            delete c.paymentMethod;
+            delete c.purchasedAt;
+            delete c.purchaseNotes;
+            delete c.actualTaxPercent;
+            delete c.shippingPending;
+            return c;
+          }
+          return it;
+        });
+        onUpdateQuote({ ...targetQuote, items: cleanedItems, updatedAt: new Date().toISOString() });
+      }
       setSplitVersion(v => v + 1);
       showToast('Lotes reunidos em um único item com sucesso!');
     }
@@ -580,7 +609,10 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
           const qty = rawQty;
           const quotedUnitPrice = item.unitPrice;
           const quotedTotalPrice = Number((quotedUnitPrice * qty).toFixed(2));
-          const splitConfig = splitsMap[baseId];
+          const splitConfig =
+            splitsMap[baseId] ||
+            (quote.code ? splitsMap[`${quote.code}_${itemId}`] : undefined) ||
+            (itemId ? Object.values(splitsMap).find(sc => sc?.originalItemId?.endsWith(`_${itemId}`)) : undefined);
 
           // Resolução inteligente da imagem e sincronização de dados com o catálogo oficial (estoque)
           const matchedStockProduct = stockProducts.find(p =>
@@ -646,7 +678,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
               const subQuotedShipping = Number((subUnitShipping * subQty).toFixed(2));
               const subActualShipping = subPurchaseRecord?.actualShippingCost !== undefined
                 ? subPurchaseRecord.actualShippingCost
-                : (item.actualShippingCost !== undefined
+                : (isSubPurchased && item.actualShippingCost !== undefined
                     ? (origTotalQty > 0 ? Number(((item.actualShippingCost / origTotalQty) * subQty).toFixed(2)) : item.actualShippingCost)
                     : subQuotedShipping);
 
@@ -923,6 +955,8 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
 
     const runAutoHealing = async () => {
       // Processa em lote suave (até 12 itens por ciclo)
+      const pendingQuoteImages = new Map<string, { itemId?: string; itemNumber?: number; name: string; imageUrl: string }[]>();
+
       for (const it of missingImgItems.slice(0, 12)) {
         if (isCancelled) break;
 
@@ -953,28 +987,11 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
             }
 
             if (it.quoteId) {
-              const targetQuote = quotes.find(q => 
-                q.id === it.quoteId || 
-                (q.code && it.quoteCode && q.code.toUpperCase() === it.quoteCode.toUpperCase())
-              );
-              if (targetQuote) {
-                let changed = false;
-                const updatedItems = (targetQuote.items || []).map(qIt => {
-                  if (
-                    (qIt.id && it.itemId && qIt.id === it.itemId) ||
-                    (qIt.itemNumber !== undefined && it.itemNumber !== undefined && qIt.itemNumber === it.itemNumber) ||
-                    (qIt.name && it.name && normalizeSearchText(qIt.name) === normalizeSearchText(it.name))
-                  ) {
-                    if (!qIt.imageUrl) {
-                      changed = true;
-                      return { ...qIt, imageUrl: found, showImage: true };
-                    }
-                  }
-                  return qIt;
-                });
-                if (changed) {
-                  onUpdateQuote({ ...targetQuote, items: updatedItems });
-                }
+              const qKey = it.quoteId || it.quoteCode || '';
+              if (qKey) {
+                const arr = pendingQuoteImages.get(qKey) || [];
+                arr.push({ itemId: it.itemId, itemNumber: it.itemNumber, name: it.name, imageUrl: found });
+                pendingQuoteImages.set(qKey, arr);
               }
             } else if (it.isDirectPurchase) {
               saveOrUpdateDirectPurchase({ ...it, imageUrl: found });
@@ -985,6 +1002,29 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
         } catch {
           // Erro silencioso em auto-cura web ignorado
         }
+      }
+
+      if (!isCancelled && pendingQuoteImages.size > 0) {
+        pendingQuoteImages.forEach((patches, qKey) => {
+          const targetQuote = quotes.find(q => q.id === qKey || (q.code && q.code.toUpperCase() === qKey.toUpperCase()));
+          if (!targetQuote) return;
+          let changed = false;
+          const updatedItems = (targetQuote.items || []).map(qIt => {
+            const patch = patches.find(p =>
+              (qIt.id && p.itemId && qIt.id === p.itemId) ||
+              (qIt.itemNumber !== undefined && p.itemNumber !== undefined && qIt.itemNumber === p.itemNumber) ||
+              (qIt.name && p.name && normalizeSearchText(qIt.name) === normalizeSearchText(p.name))
+            );
+            if (patch && !qIt.imageUrl) {
+              changed = true;
+              return { ...qIt, imageUrl: patch.imageUrl, showImage: true };
+            }
+            return qIt;
+          });
+          if (changed) {
+            onUpdateQuote({ ...targetQuote, items: updatedItems });
+          }
+        });
       }
     };
 

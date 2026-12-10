@@ -728,12 +728,20 @@ export const App: React.FC = () => {
                 map.set(localItem.id, localItem);
               } else {
                 // Item existe em ambos: se o item local foi comprado ('purchased'), o local VENCE para não reverter no F5
-                if (localItem.purchaseStatus === 'purchased') {
+                if (localItem.purchaseStatus === 'purchased' || localItem.purchaseStatus === 'delivered') {
                   const mergedItem = {
                     ...remoteItem,
                     ...localItem,
-                    purchaseStatus: 'purchased' as const,
+                    purchaseStatus: localItem.purchaseStatus,
                     shippingPending: localItem.shippingPending ?? remoteItem.shippingPending
+                  };
+                  map.set(localItem.id, mergedItem);
+                } else if (remoteItem.purchaseStatus === 'purchased' || remoteItem.purchaseStatus === 'delivered') {
+                  const mergedItem = {
+                    ...localItem,
+                    ...remoteItem,
+                    purchaseStatus: remoteItem.purchaseStatus,
+                    shippingPending: remoteItem.shippingPending ?? localItem.shippingPending
                   };
                   map.set(localItem.id, mergedItem);
                 } else {
@@ -965,26 +973,50 @@ export const App: React.FC = () => {
                   approved,
                   approvedQuantity: isParentQuoteApproved ? (remIt.approvedQuantity !== undefined ? remIt.approvedQuantity : locIt?.approvedQuantity) : undefined,
                   actualCostPrice: isPurchased
-                    ? (locIt?.actualCostPrice ?? purchaseRecord?.actualCostPrice ?? remIt.actualCostPrice)
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.actualCostPrice ?? purchaseRecord?.actualCostPrice ?? locIt?.actualCostPrice)
+                        : (locIt?.actualCostPrice ?? purchaseRecord?.actualCostPrice ?? remIt.actualCostPrice))
                     : undefined,
                   actualUnitCostPrice: isPurchased
-                    ? (locIt?.actualUnitCostPrice ?? purchaseRecord?.actualUnitCostPrice ?? remIt.actualUnitCostPrice)
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.actualUnitCostPrice ?? purchaseRecord?.actualUnitCostPrice ?? locIt?.actualUnitCostPrice)
+                        : (locIt?.actualUnitCostPrice ?? purchaseRecord?.actualUnitCostPrice ?? remIt.actualUnitCostPrice))
                     : undefined,
-                  actualPurchaseUrl: effectiveActualUrl,
+                  actualPurchaseUrl: (remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                    ? (remIt.actualPurchaseUrl || purchaseRecord?.actualPurchaseUrl || locIt?.actualPurchaseUrl)
+                    : effectiveActualUrl,
                   actualSupplier: effectiveActualSupplier,
                   supplier: effectiveSupplier,
                   quotedSupplier: effectiveQuotedSupplier,
                   actualShippingCost: isPurchased
-                    ? (locIt?.actualShippingCost ?? purchaseRecord?.actualShippingCost ?? remIt.actualShippingCost)
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.actualShippingCost ?? purchaseRecord?.actualShippingCost ?? locIt?.actualShippingCost)
+                        : (locIt?.actualShippingCost ?? purchaseRecord?.actualShippingCost ?? remIt.actualShippingCost))
                     : undefined,
                   shippingPending: isPurchased
-                    ? (locIt?.shippingPending ?? purchaseRecord?.shippingPending ?? remIt.shippingPending)
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.shippingPending ?? purchaseRecord?.shippingPending ?? locIt?.shippingPending)
+                        : (locIt?.shippingPending ?? purchaseRecord?.shippingPending ?? remIt.shippingPending))
                     : undefined,
-                  paymentMethod: isPurchased ? (locIt?.paymentMethod || purchaseRecord?.paymentMethod || remIt.paymentMethod) : undefined,
-                  purchasedAt: isPurchased ? (locIt?.purchasedAt || purchaseRecord?.purchasedAt || remIt.purchasedAt) : undefined,
-                  purchaseNotes: isPurchased ? (locIt?.purchaseNotes || purchaseRecord?.purchaseNotes || remIt.purchaseNotes) : undefined,
+                  paymentMethod: isPurchased
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.paymentMethod || purchaseRecord?.paymentMethod || locIt?.paymentMethod)
+                        : (locIt?.paymentMethod || purchaseRecord?.paymentMethod || remIt.paymentMethod))
+                    : undefined,
+                  purchasedAt: isPurchased
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.purchasedAt || purchaseRecord?.purchasedAt || locIt?.purchasedAt)
+                        : (locIt?.purchasedAt || purchaseRecord?.purchasedAt || remIt.purchasedAt))
+                    : undefined,
+                  purchaseNotes: isPurchased
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.purchaseNotes || purchaseRecord?.purchaseNotes || locIt?.purchaseNotes)
+                        : (locIt?.purchaseNotes || purchaseRecord?.purchaseNotes || remIt.purchaseNotes))
+                    : undefined,
                   actualTaxPercent: isPurchased
-                    ? (locIt?.actualTaxPercent ?? purchaseRecord?.actualTaxPercent ?? remIt.actualTaxPercent)
+                    ? ((remIt.purchaseStatus === 'purchased' && locIt?.purchaseStatus !== 'purchased')
+                        ? (remIt.actualTaxPercent ?? purchaseRecord?.actualTaxPercent ?? locIt?.actualTaxPercent)
+                        : (locIt?.actualTaxPercent ?? purchaseRecord?.actualTaxPercent ?? remIt.actualTaxPercent))
                     : undefined,
                   clientOrderNumber: isParentQuoteApproved ? (remIt.clientOrderNumber || locIt?.clientOrderNumber) : undefined
                 };
@@ -1331,10 +1363,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     onLeaveBuilderRef.current = () => {
       if (editingHistoricalQuoteIdRef.current) {
-        const qToPersist: Quote = {
+        const existingInList = quotesRef.current.find(q => isSameQuote(q, currentQuoteRef.current));
+        const qToPersist = preservePurchaseDataOnQuote({
           ...currentQuoteRef.current,
           updatedAt: new Date().toISOString()
-        };
+        }, existingInList);
 
         if (qToPersist.items && qToPersist.items.length > 0) {
           if (qToPersist.code) saveQuoteItemsBackup(qToPersist.code, qToPersist.items);
@@ -2373,6 +2406,8 @@ export const App: React.FC = () => {
     // Trava de segurança: garante fotos persistentes no Storage e todos os itens cadastrados/atualizados no catálogo + backup imediato
     if (quoteToSave.items && quoteToSave.items.length > 0) {
       quoteToSave.items = await ensureQuoteItemsRegisteredInCatalog(quoteToSave.items);
+      const existingQuoteForSend = quotesRef.current.find(q => isSameQuote(q, quoteToSave));
+      quoteToSave = preservePurchaseDataOnQuote(quoteToSave, existingQuoteForSend);
       if (quoteToSave.code) saveQuoteItemsBackup(quoteToSave.code, quoteToSave.items);
       if (quoteToSave.id) saveQuoteItemsBackup(quoteToSave.id, quoteToSave.items);
     }
@@ -2840,6 +2875,8 @@ export const App: React.FC = () => {
 
     if (quoteToSave.items && quoteToSave.items.length > 0) {
       quoteToSave.items = await ensureQuoteItemsRegisteredInCatalog(quoteToSave.items);
+      const existingQuoteForSend = quotesRef.current.find(q => isSameQuote(q, quoteToSave));
+      quoteToSave = preservePurchaseDataOnQuote(quoteToSave, existingQuoteForSend);
       if (quoteToSave.code) saveQuoteItemsBackup(quoteToSave.code, quoteToSave.items);
       if (quoteToSave.id) saveQuoteItemsBackup(quoteToSave.id, quoteToSave.items);
     }
@@ -3607,6 +3644,64 @@ export const App: React.FC = () => {
 
   const lastAutoCloudSyncRef = useRef<number>(0);
 
+  const preservePurchaseDataOnQuote = (targetQuote: Quote, existingQuote?: Quote): Quote => {
+    const isApprovedQuote = targetQuote.status === 'approved' || existingQuote?.status === 'approved';
+    const purchasesMap = isApprovedQuote ? getPurchasedProcurementRecords() : {};
+    const mergedItems = (targetQuote.items || []).map(it => {
+      const exIt = existingQuote?.items?.find(x =>
+        (it.id && x.id === it.id) ||
+        (it.itemNumber !== undefined && x.itemNumber === it.itemNumber && it.name && x.name === it.name) ||
+        (it.name && x.name === it.name)
+      );
+      const rec = isApprovedQuote ? findPurchasedProcurementRecord(purchasesMap, {
+        itemId: it.id || exIt?.id,
+        quoteId: targetQuote.id || existingQuote?.id,
+        quoteCode: targetQuote.code || existingQuote?.code,
+        itemNumber: it.itemNumber,
+        name: it.name
+      }) : undefined;
+
+      const isAlreadyPurchased =
+        it.purchaseStatus === 'purchased' ||
+        it.purchaseStatus === 'delivered' ||
+        exIt?.purchaseStatus === 'purchased' ||
+        exIt?.purchaseStatus === 'delivered' ||
+        rec?.purchaseStatus === 'purchased';
+
+      if (!isApprovedQuote && !isAlreadyPurchased) return it;
+
+      return {
+        ...it,
+        approved: it.approved ?? exIt?.approved,
+        approvedQuantity: it.approvedQuantity ?? exIt?.approvedQuantity,
+        clientOrderNumber: it.clientOrderNumber || exIt?.clientOrderNumber || rec?.clientOrderNumber,
+        purchaseStatus: isAlreadyPurchased
+          ? ((it.purchaseStatus === 'delivered' || exIt?.purchaseStatus === 'delivered') ? 'delivered' as const : 'purchased' as const)
+          : (it.purchaseStatus || exIt?.purchaseStatus),
+        actualCostPrice: it.actualCostPrice ?? exIt?.actualCostPrice ?? rec?.actualCostPrice,
+        actualUnitCostPrice: it.actualUnitCostPrice ?? exIt?.actualUnitCostPrice ?? rec?.actualUnitCostPrice,
+        actualPurchaseUrl: it.actualPurchaseUrl || exIt?.actualPurchaseUrl || rec?.actualPurchaseUrl,
+        actualSupplier: it.actualSupplier || exIt?.actualSupplier || rec?.actualSupplier,
+        quotedSupplier: it.quotedSupplier || exIt?.quotedSupplier || rec?.quotedSupplier,
+        actualShippingCost: it.actualShippingCost ?? exIt?.actualShippingCost ?? rec?.actualShippingCost,
+        shippingPending: it.shippingPending ?? exIt?.shippingPending ?? rec?.shippingPending,
+        paymentMethod: it.paymentMethod || exIt?.paymentMethod || rec?.paymentMethod,
+        purchasedAt: it.purchasedAt || exIt?.purchasedAt || rec?.purchasedAt,
+        purchaseNotes: it.purchaseNotes || exIt?.purchaseNotes || rec?.purchaseNotes,
+        actualTaxPercent: it.actualTaxPercent ?? exIt?.actualTaxPercent ?? rec?.actualTaxPercent
+      };
+    });
+
+    return {
+      ...targetQuote,
+      status: existingQuote?.status === 'approved' ? 'approved' : targetQuote.status,
+      approvedAt: targetQuote.approvedAt || existingQuote?.approvedAt,
+      approvedTotalAmount: targetQuote.approvedTotalAmount ?? existingQuote?.approvedTotalAmount,
+      clientOrderNumber: targetQuote.clientOrderNumber || existingQuote?.clientOrderNumber,
+      items: mergedItems
+    };
+  };
+
   const mergeRemoteQuoteSafely = (rq: Quote, existing: Quote): Quote => {
     const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
     const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
@@ -3615,6 +3710,7 @@ export const App: React.FC = () => {
       return existing;
     }
     const remoteHasRealItems = Boolean(rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items));
+    const purchasesMap = (rq.status === 'approved' || existing.status === 'approved') ? getPurchasedProcurementRecords() : {};
     const mergedItems = remoteHasRealItems
       ? rq.items.map(remIt => {
           const locIt = existing.items?.find(x =>
@@ -3622,24 +3718,59 @@ export const App: React.FC = () => {
             (remIt.itemNumber !== undefined && x.itemNumber === remIt.itemNumber && remIt.name && x.name === remIt.name) ||
             (remIt.name && x.name === remIt.name)
           );
-          if (!locIt) return remIt;
-          const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
+          const rec = (rq.status === 'approved' || existing.status === 'approved')
+            ? findPurchasedProcurementRecord(purchasesMap, {
+                itemId: remIt.id || locIt?.id,
+                quoteId: rq.id || existing.id,
+                quoteCode: rq.code || existing.code,
+                itemNumber: remIt.itemNumber,
+                name: remIt.name
+              })
+            : undefined;
+          const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt?.imageUrl || '');
+          const remPurchased = remIt.purchaseStatus === 'purchased' || remIt.purchaseStatus === 'delivered';
+          const locPurchased = locIt?.purchaseStatus === 'purchased' || locIt?.purchaseStatus === 'delivered';
+          const recPurchased = rec?.purchaseStatus === 'purchased';
+          const keepPurchase = remPurchased || locPurchased || recPurchased;
+
           return {
             ...remIt,
             imageUrl: img,
             showImage: Boolean(img),
-            sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
-            supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
-            partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
-            ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
-            dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
-            dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
+            sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt?.sourceUrl || ''),
+            supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt?.supplier || ''),
+            partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt?.partNumber || ''),
+            ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt?.ncm || ''),
+            dollarPrice: remIt.dollarPrice ?? locIt?.dollarPrice,
+            dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt?.dollarSurchargePercent,
+            purchaseStatus: keepPurchase
+              ? ((remIt.purchaseStatus === 'delivered' || locIt?.purchaseStatus === 'delivered') ? 'delivered' as const : 'purchased' as const)
+              : remIt.purchaseStatus,
+            actualCostPrice: keepPurchase ? (remPurchased ? (remIt.actualCostPrice ?? locIt?.actualCostPrice ?? rec?.actualCostPrice) : (locIt?.actualCostPrice ?? rec?.actualCostPrice ?? remIt.actualCostPrice)) : remIt.actualCostPrice,
+            actualUnitCostPrice: keepPurchase ? (remPurchased ? (remIt.actualUnitCostPrice ?? locIt?.actualUnitCostPrice ?? rec?.actualUnitCostPrice) : (locIt?.actualUnitCostPrice ?? rec?.actualUnitCostPrice ?? remIt.actualUnitCostPrice)) : remIt.actualUnitCostPrice,
+            actualPurchaseUrl: keepPurchase ? (remPurchased ? (remIt.actualPurchaseUrl || locIt?.actualPurchaseUrl || rec?.actualPurchaseUrl) : (locIt?.actualPurchaseUrl || rec?.actualPurchaseUrl || remIt.actualPurchaseUrl)) : remIt.actualPurchaseUrl,
+            actualSupplier: keepPurchase ? (remPurchased ? (remIt.actualSupplier || locIt?.actualSupplier || rec?.actualSupplier) : (locIt?.actualSupplier || rec?.actualSupplier || remIt.actualSupplier)) : remIt.actualSupplier,
+            actualShippingCost: keepPurchase ? (remPurchased ? (remIt.actualShippingCost ?? locIt?.actualShippingCost ?? rec?.actualShippingCost) : (locIt?.actualShippingCost ?? rec?.actualShippingCost ?? remIt.actualShippingCost)) : remIt.actualShippingCost,
+            paymentMethod: keepPurchase ? (remPurchased ? (remIt.paymentMethod || locIt?.paymentMethod || rec?.paymentMethod) : (locIt?.paymentMethod || rec?.paymentMethod || remIt.paymentMethod)) : remIt.paymentMethod,
+            purchasedAt: keepPurchase ? (remPurchased ? (remIt.purchasedAt || locIt?.purchasedAt || rec?.purchasedAt) : (locIt?.purchasedAt || rec?.purchasedAt || remIt.purchasedAt)) : remIt.purchasedAt,
+            purchaseNotes: keepPurchase ? (remPurchased ? (remIt.purchaseNotes || locIt?.purchaseNotes || rec?.purchaseNotes) : (locIt?.purchaseNotes || rec?.purchaseNotes || remIt.purchaseNotes)) : remIt.purchaseNotes,
+            actualTaxPercent: keepPurchase ? (remPurchased ? (remIt.actualTaxPercent ?? locIt?.actualTaxPercent ?? rec?.actualTaxPercent) : (locIt?.actualTaxPercent ?? rec?.actualTaxPercent ?? remIt.actualTaxPercent)) : remIt.actualTaxPercent
           };
         })
       : existing.items;
+
+    let finalStatus = rq.status;
+    if (existing.status === 'approved') finalStatus = 'approved';
+    else if (existing.status === 'negotiating' && rq.status !== 'approved') finalStatus = 'negotiating';
+    else if (existing.status === 'sent' && (rq.status === 'draft' || !rq.status)) finalStatus = 'sent';
+
     return {
       ...existing,
       ...rq,
+      status: finalStatus,
+      approvedAt: finalStatus === 'approved' ? (rq.approvedAt || existing.approvedAt) : rq.approvedAt,
+      approvedTotalAmount: finalStatus === 'approved' ? (rq.approvedTotalAmount ?? existing.approvedTotalAmount) : rq.approvedTotalAmount,
+      clientOrderNumber: finalStatus === 'approved' ? (rq.clientOrderNumber || existing.clientOrderNumber) : rq.clientOrderNumber,
       items: mergedItems
     };
   };
