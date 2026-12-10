@@ -187,59 +187,90 @@ function getLocalStoredList<T>(storageKey: string): T[] {
 }
 
 export async function fetchQuotesFromSupabase(
-  limitCount: number = 1000,
+  limitCount: number = 5000,
   options?: { forceFull?: boolean }
 ): Promise<Quote[] | null> {
   if (!supabase) return null;
   try {
     const localQuotes = getLocalStoredList<Quote>('infodesk_quotes');
-    const lastSyncRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_QUOTES_SYNC_TS_KEY) : null;
+    const localById = new Map<string, Quote>();
+    const localByCode = new Map<string, Quote>();
+    localQuotes.forEach(lq => {
+      if (lq.id) localById.set(lq.id, lq);
+      const nc = normalizeQuoteCode(lq.code);
+      if (nc) localByCode.set(nc, lq);
+    });
+
     const lastFullSyncRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_FULL_QUOTES_SYNC_TS_KEY) : null;
-    const lastSyncMs = lastSyncRaw ? new Date(lastSyncRaw).getTime() : 0;
     const lastFullSyncMs = lastFullSyncRaw ? new Date(lastFullSyncRaw).getTime() : 0;
     const nowMs = Date.now();
-    const canUseDelta =
+    const canReuseUnchangedLocalItems =
       !options?.forceFull &&
       localQuotes.length >= 3 &&
-      lastSyncMs > 0 &&
       lastFullSyncMs > 0 &&
       (nowMs - lastFullSyncMs) < DELTA_SYNC_MAX_AGE_MS;
 
-    let query = supabase
-      .from('quotes')
-      .select('*')
-      .order('created_at', { ascending: false });
+    // Busca PAGINADA completa dos cabeçalhos em quotes para garantir que NUNCA haja corte no limite de 1000 linhas do PostgREST
+    // nem perda de cotações por cache local desatualizado.
+    const PAGE_SIZE = 500;
+    const quotesData: any[] = [];
+    for (let offset = 0; offset < limitCount; offset += PAGE_SIZE) {
+      const end = Math.min(offset + PAGE_SIZE - 1, limitCount - 1);
+      const { data: pageRows, error: pageError } = await supabase
+        .from('quotes')
+        .select('*')
+        .order('created_at', { ascending: false, nullsFirst: false })
+        .range(offset, end);
 
-    if (canUseDelta) {
-      const sinceIso = new Date(lastSyncMs - DELTA_SAFETY_WINDOW_MS).toISOString();
-      query = query.gte('updated_at', sinceIso).limit(200);
-    } else {
-      query = query.limit(limitCount);
-    }
+      if (pageError) {
+        console.warn('Erro ao carregar orçamentos do Supabase:', pageError);
+        if (quotesData.length === 0) {
+          return localQuotes.length > 0 ? localQuotes : null;
+        }
+        break;
+      }
 
-    const { data: quotesData, error: quotesError } = await query;
-
-    if (quotesError || !quotesData) {
-      console.warn('Erro ao carregar orçamentos do Supabase:', quotesError);
-      return canUseDelta ? localQuotes : null;
+      if (!pageRows || pageRows.length === 0) break;
+      quotesData.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) break;
     }
 
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(LAST_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
-        if (!canUseDelta) {
+        if (!canReuseUnchangedLocalItems || options?.forceFull) {
           localStorage.setItem(LAST_FULL_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
         }
       }
     } catch { /* ignore */ }
 
-    // Modo Econômico (Delta Sync): se nenhuma proposta foi alterada no banco desde o último F5,
-    // retorna imediatamente as propostas locais com ZERO download de quote_items (0 KB de Egress!)
-    if (canUseDelta && quotesData.length === 0) {
-      return localQuotes;
-    }
+    const reusedItemsByQuoteId: Record<string, QuoteItem[]> = {};
+    const quoteIdsToFetchItems: string[] = [];
 
-    const quoteIds = quotesData.map((q: any) => q.id).filter(Boolean);
+    quotesData.forEach((q: any) => {
+      if (!q?.id) return;
+      if (canReuseUnchangedLocalItems) {
+        const nc = normalizeQuoteCode(q.code);
+        const localMatch = localById.get(q.id) || (nc ? localByCode.get(nc) : undefined);
+        const localUpdated = localMatch?.updatedAt ? new Date(localMatch.updatedAt).getTime() : 0;
+        const remoteUpdated = q.updated_at ? new Date(q.updated_at).getTime() : 0;
+        if (
+          localMatch &&
+          Array.isArray(localMatch.items) &&
+          localMatch.items.length > 0 &&
+          !areOnlySyntheticConsolidatedItems(localMatch.items) &&
+          localUpdated > 0 &&
+          remoteUpdated > 0 &&
+          Math.abs(localUpdated - remoteUpdated) < 2000
+        ) {
+          reusedItemsByQuoteId[q.id] = localMatch.items;
+          return;
+        }
+      }
+      quoteIdsToFetchItems.push(q.id);
+    });
+
+    const quoteIds = quoteIdsToFetchItems;
     let itemsData: any[] = [];
 
     // Otimização e Blindagem contra timeout (57014): busca itens em lotes de 15 IDs com concorrência máxima de 3 requisições por vez
@@ -382,7 +413,7 @@ export async function fetchQuotesFromSupabase(
     const mappedQuotes: Quote[] = quotesData.map((q: any): Quote => {
       const quoteItems = (itemsByQuoteId[q.id] && itemsByQuoteId[q.id].length > 0)
         ? itemsByQuoteId[q.id]
-        : [];
+        : (reusedItemsByQuoteId[q.id] || []);
 
       return {
         id: q.id,
@@ -424,31 +455,6 @@ export async function fetchQuotesFromSupabase(
       };
     });
 
-    if (canUseDelta) {
-      const deltaById = new Map<string, Quote>();
-      const deltaByCode = new Map<string, Quote>();
-      mappedQuotes.forEach(mq => {
-        if (mq.id) deltaById.set(mq.id, mq);
-        const normCode = normalizeQuoteCode(mq.code);
-        if (normCode) deltaByCode.set(normCode, mq);
-      });
-
-      const merged = localQuotes.map(lq => {
-        const normCode = normalizeQuoteCode(lq.code);
-        const match = (lq.id && deltaById.get(lq.id)) || (normCode && deltaByCode.get(normCode));
-        if (match) {
-          deltaById.delete(match.id);
-          const mCode = normalizeQuoteCode(match.code);
-          if (mCode) deltaByCode.delete(mCode);
-          return match;
-        }
-        return lq;
-      });
-
-      const brandNew = Array.from(deltaById.values());
-      return [...brandNew, ...merged];
-    }
-
     return mappedQuotes;
   } catch (err) {
     console.warn('Erro ao consultar orçamentos no Supabase:', err);
@@ -461,7 +467,7 @@ export async function fetchQuotesFromSupabase(
  * Força a busca completa de todos os orçamentos no Supabase ignorando Delta Sync (refresh manual).
  */
 export async function fetchAllQuotesFromSupabaseFull(): Promise<Quote[] | null> {
-  return fetchQuotesFromSupabase(1000, { forceFull: true });
+  return fetchQuotesFromSupabase(5000, { forceFull: true });
 }
 
 /**

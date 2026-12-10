@@ -395,10 +395,14 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
     };
   };
 
-  // Timestamp preciso para ordenação por horário de envio
+  // Timestamp preciso para ordenação por horário de envio / última atualização
   const getSortTimestamp = (q: Quote): number => {
     if (q.sentAt) {
       const t = new Date(q.sentAt).getTime();
+      if (!isNaN(t) && t > 0) return t;
+    }
+    if (q.updatedAt) {
+      const t = new Date(q.updatedAt).getTime();
       if (!isNaN(t) && t > 0) return t;
     }
     if (q.createdAt) {
