@@ -856,6 +856,7 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
     }
 
     const itemsPayload = (quote.items || []).map((item, idx) => ({
+      ...(isValidUuid(item.id) ? { id: item.id } : {}),
       item_number: item.itemNumber || idx + 1,
       product_id: (isValidUuid(item.productId) && validProductIdsSet.has(item.productId!)) ? item.productId : null,
       name: (item.name || '').trim() || `Item ${idx + 1}`,
@@ -1080,6 +1081,53 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
         });
       }
     }
+  }
+}
+
+export async function persistQuoteItemPurchaseToSupabase(
+  itemId: string,
+  fields: {
+    purchaseStatus?: string;
+    actualCostPrice?: number;
+    actualUnitCostPrice?: number;
+    actualPurchaseUrl?: string;
+    actualSupplier?: string;
+    actualShippingCost?: number;
+    shippingPending?: boolean;
+    paymentMethod?: string;
+    purchasedAt?: string;
+    purchaseNotes?: string;
+    actualTaxPercent?: number;
+    clientOrderNumber?: string;
+  }
+): Promise<void> {
+  if (!supabase || !isValidUuid(itemId)) return;
+  try {
+    const updatePayload: Record<string, any> = {
+      purchase_status: fields.purchaseStatus || 'purchased',
+      actual_cost_price: fields.actualCostPrice ?? null,
+      actual_unit_cost_price: fields.actualUnitCostPrice ?? null,
+      actual_purchase_url: fields.actualPurchaseUrl || null,
+      actual_shipping_cost: fields.actualShippingCost ?? 0,
+      shipping_pending: Boolean(fields.shippingPending),
+      payment_method: fields.paymentMethod || null,
+      purchased_at: fields.purchasedAt || null,
+      purchase_notes: fields.purchaseNotes || null,
+      actual_tax_percent: fields.actualTaxPercent ?? null,
+      client_order_number: fields.clientOrderNumber || null
+    };
+    if (fields.actualSupplier) {
+      updatePayload.supplier = fields.actualSupplier;
+    }
+    const { error } = await supabase
+      .from('quote_items')
+      .update(updatePayload)
+      .eq('id', itemId);
+    if (error) {
+      console.warn('[Supabase] Aviso ao atualizar status de compra direto em quote_items:', error.message);
+    }
+  } catch (err) {
+    console.warn('[Supabase] Erro ao persistir compra direta em quote_items:', err);
   }
 }
 

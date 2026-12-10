@@ -73,7 +73,7 @@ import {
 import { normalizeSearchText, extractStoreNameFromUrl, formatCompanyPrefix } from '../utils/aiEmailParser';
 import { formatBRL, formatCurrencyPtBr } from '../utils/currencyFormatter';
 import { generateUuid, sanitizeToUuid, isValidUuid } from '../utils/uuidUtils';
-import { fetchDirectPurchasesFromSupabase } from '../services/supabase';
+import { fetchDirectPurchasesFromSupabase, persistQuoteItemPurchaseToSupabase } from '../services/supabase';
 import { autoFindProductImage } from '../services/imageSearchService';
 import { getStoreBadgeStyle } from './PriceScannerView';
 
@@ -1825,10 +1825,35 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       }, effectiveImg);
     }
 
+    if (targetQuote.id) saveQuoteItemsBackup(targetQuote.id, updatedItems);
+    if (targetQuote.code) saveQuoteItemsBackup(targetQuote.code, updatedItems);
+
+    const matchedUpdated = updatedItems.find(it => it.purchaseStatus === aggregatedSplitStatus && (
+      (it.id && activeItemForPurchase.itemId && it.id === activeItemForPurchase.itemId) ||
+      (it.id && activeItemForPurchase.splitFromId && activeItemForPurchase.splitFromId.endsWith(`_${it.id}`))
+    ));
+    if (matchedUpdated?.id) {
+      persistQuoteItemPurchaseToSupabase(matchedUpdated.id, {
+        purchaseStatus: aggregatedSplitStatus,
+        actualCostPrice: aggregatedSplitCost,
+        actualUnitCostPrice: aggregatedSplitUnitCost,
+        actualPurchaseUrl: matchedUpdated.actualPurchaseUrl,
+        actualSupplier: matchedUpdated.actualSupplier,
+        actualShippingCost: aggregatedSplitShipping,
+        shippingPending: Boolean(purchaseForm.shippingPending),
+        paymentMethod: purchaseForm.paymentMethod,
+        purchasedAt: purchaseForm.purchaseDate,
+        purchaseNotes: aggregatedSplitNotes,
+        actualTaxPercent: Number(purchaseForm.taxPercent),
+        clientOrderNumber: effectiveOrderNum
+      }).catch(() => {});
+    }
+
     onUpdateQuote({
       ...targetQuote,
       clientOrderNumber: effectiveOrderNum || targetQuote.clientOrderNumber,
-      items: updatedItems
+      items: updatedItems,
+      updatedAt: new Date().toISOString()
     });
     setPurchaseVersion(v => v + 1);
     setActiveItemForPurchase(null);
@@ -1964,7 +1989,8 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
 
     onUpdateQuote({
       ...targetQuote,
-      items: updatedItems
+      items: updatedItems,
+      updatedAt: new Date().toISOString()
     });
     setPurchaseVersion(v => v + 1);
     showToast(`Registro de compra de "${item.name}" desfeito. Item retornou para "A Comprar".`);

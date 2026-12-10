@@ -3843,7 +3843,13 @@ export const applyRemoteAppSyncState = (remoteState: Record<string, any> | null 
     }
     if (remoteState.procurement_purchases_v1 && typeof remoteState.procurement_purchases_v1 === 'object') {
       const local = getPurchasedProcurementRecords();
-      const merged = { ...remoteState.procurement_purchases_v1, ...local };
+      const merged: Record<string, ProcurementPurchaseRecord> = { ...remoteState.procurement_purchases_v1 };
+      Object.entries(local).forEach(([k, locRec]) => {
+        const remRec = merged[k];
+        if (!remRec || locRec?.purchaseStatus === 'purchased' || locRec?.purchaseStatus === 'delivered' || remRec?.purchaseStatus !== 'purchased') {
+          merged[k] = locRec;
+        }
+      });
       localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(merged));
     }
     if (remoteState.product_dollar_meta_v1 && typeof remoteState.product_dollar_meta_v1 === 'object') {

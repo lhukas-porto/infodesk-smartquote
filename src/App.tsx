@@ -4081,6 +4081,10 @@ export const App: React.FC = () => {
             quotes={quotes}
             settings={settings}
             onUpdateQuote={(updatedQuote) => {
+              if (updatedQuote.items && updatedQuote.items.length > 0) {
+                if (updatedQuote.code) saveQuoteItemsBackup(updatedQuote.code, updatedQuote.items);
+                if (updatedQuote.id) saveQuoteItemsBackup(updatedQuote.id, updatedQuote.items);
+              }
               setQuotes(prev => {
                 const next = prev.map(q => isSameQuote(q, updatedQuote) ? updatedQuote : q);
                 saveQuotes(next);
