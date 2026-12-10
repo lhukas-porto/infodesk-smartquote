@@ -965,32 +965,64 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
         quote_id: savedQuote.id
       }));
 
-      // Inserção em lotes de 50 itens para suportar propostas grandes (50, 100, 200+ itens) sem estourar payload
-      const ITEM_CHUNK_SIZE = 50;
+      const insertSingleOrChunk = async (rows: any[]): Promise<any> => {
+        let payload = dollarColumnsSupported
+          ? rows
+          : rows.map(({ dollar_price, dollar_surcharge_percent, ...rest }: any) => rest);
+
+        let { error } = await supabase!.from('quote_items').insert(payload);
+
+        if (error && isMissingDollarColumnError(error)) {
+          dollarColumnsSupported = false;
+          payload = payload.map(({ dollar_price, dollar_surcharge_percent, ...rest }: any) => rest);
+          const retryNoDollar = await supabase!.from('quote_items').insert(payload);
+          error = retryNoDollar.error;
+        }
+
+        if (error && (
+          error.code === '23503' ||
+          String(error.message || '').includes('quote_items_product_id_fkey') ||
+          String(error.details || '').includes('products')
+        )) {
+          console.warn('[Supabase] Violação de FK detectada em quote_items.product_id (23503). Sanitizando product_id para null e re-tentando inserção...');
+          payload = payload.map(it => ({ ...it, product_id: null }));
+          const retryFk = await supabase!.from('quote_items').insert(payload);
+          error = retryFk.error;
+        }
+
+        // Auto-recuperação para Timeout (57014): reduz o lote para 1 item por vez
+        // e, se um item individual tiver Base64 gigante que travou o Postgres TOAST, salva sem a string Base64 pesada.
+        const isTimeout = error && (error.code === '57014' || String(error.message || '').toLowerCase().includes('statement timeout'));
+        if (isTimeout) {
+          if (payload.length > 1) {
+            console.warn(`[Supabase] Timeout (57014) ao inserir lote de ${payload.length} itens. Re-tentando item a item...`);
+            for (const singleRow of payload) {
+              const singleErr = await insertSingleOrChunk([singleRow]);
+              if (singleErr) return singleErr;
+            }
+            return null;
+          } else if (
+            payload.length === 1 &&
+            typeof payload[0].image_url === 'string' &&
+            payload[0].image_url.startsWith('data:image/') &&
+            payload[0].image_url.length > 100000
+          ) {
+            console.warn(`[Supabase] Timeout (57014) em item único com imagem Base64 pesada (${payload[0].image_url.length} chars). Re-tentando sem o Base64 inline...`);
+            const leanRow = { ...payload[0], image_url: null };
+            const retryLean = await supabase!.from('quote_items').insert([leanRow]);
+            return retryLean.error;
+          }
+        }
+
+        return error;
+      };
+
+      // Inserção em lotes de 15 itens para evitar statement_timeout (57014) no Supabase
+      const ITEM_CHUNK_SIZE = 15;
       let itemsInsertError: any = null;
       for (let c = 0; c < itemsToInsert.length; c += ITEM_CHUNK_SIZE) {
         const chunk = itemsToInsert.slice(c, c + ITEM_CHUNK_SIZE);
-        let { error: chunkErr } = await supabase.from('quote_items').insert(chunk);
-
-        if (chunkErr && isMissingDollarColumnError(chunkErr)) {
-          dollarColumnsSupported = false;
-          const strippedChunk = chunk.map(({ dollar_price, dollar_surcharge_percent, ...rest }: any) => rest);
-          const retryNoDollar = await supabase.from('quote_items').insert(strippedChunk);
-          chunkErr = retryNoDollar.error;
-        }
-
-        // Auto-recuperação de integridade referencial: se houver erro de FK em product_id (23503), re-tenta imediatamente com product_id = null
-        if (chunkErr && (
-          chunkErr.code === '23503' || 
-          String(chunkErr.message || '').includes('quote_items_product_id_fkey') ||
-          String(chunkErr.details || '').includes('products')
-        )) {
-          console.warn('[Supabase] Violação de FK detectada em quote_items.product_id (23503). Sanitizando product_id para null e re-tentando inserção...');
-          const sanitizedChunk = chunk.map(it => ({ ...it, product_id: null }));
-          const retryResult = await supabase.from('quote_items').insert(sanitizedChunk);
-          chunkErr = retryResult.error;
-        }
-
+        const chunkErr = await insertSingleOrChunk(chunk);
         if (chunkErr) {
           itemsInsertError = chunkErr;
           break;
@@ -1009,7 +1041,10 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
             reportError('Falha crítica de rede no rollback de itens', rollbackCatchErr, `Proposta: ${quote.code}`);
           }
         }
-        reportError('Incompatibilidade de Schema no Banco (Tabela quote_items)', itemsInsertError, 'Supabase - quote_items.insert');
+        const errTitle = itemsInsertError?.code === '57014'
+          ? 'Timeout ao Gravar Itens no Banco (Supabase)'
+          : 'Incompatibilidade de Schema no Banco (Tabela quote_items)';
+        reportError(errTitle, itemsInsertError, 'Supabase - quote_items.insert');
         throw new Error(`Falha ao gravar itens da proposta no Supabase: ${itemsInsertError.message}. Os itens anteriores foram restaurados e os dados locais mantidos.`);
       }
     }
@@ -1429,10 +1464,47 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
       updated_at: nowIso
     }));
 
-    const BATCH_SIZE = 50;
+    const stripOversizedBase64 = (row: any) => {
+      if (typeof row?.image_url === 'string' && row.image_url.startsWith('data:image/') && row.image_url.length > 100000) {
+        return { ...row, image_url: null };
+      }
+      return row;
+    };
+
+    const execProductWrite = async (rows: any[], mode: 'upsert_sku' | 'upsert_id' | 'insert'): Promise<any> => {
+      if (rows.length === 0) return null;
+      const runOp = async (batch: any[]) => {
+        if (mode === 'upsert_sku') return supabase!.from('products').upsert(batch, { onConflict: 'sku' });
+        if (mode === 'upsert_id') return supabase!.from('products').upsert(batch, { onConflict: 'id' });
+        return supabase!.from('products').insert(batch);
+      };
+
+      const { error } = await runOp(rows);
+      if (!error) return null;
+
+      const isTimeout = error.code === '57014' || String(error.message || '').toLowerCase().includes('statement timeout');
+      if (isTimeout) {
+        if (rows.length > 1) {
+          console.warn(`[Supabase] Timeout (57014) em products (${mode}, ${rows.length} itens). Re-tentando item a item...`);
+          for (const single of rows) {
+            const singleErr = await execProductWrite([single], mode);
+            if (singleErr) return singleErr;
+          }
+          return null;
+        }
+        if (rows.length === 1 && typeof rows[0]?.image_url === 'string' && rows[0].image_url.startsWith('data:image/') && rows[0].image_url.length > 100000) {
+          console.warn(`[Supabase] Timeout (57014) em produto único com Base64 gigante (${rows[0].image_url.length} chars). Re-tentando sem Base64 inline...`);
+          const { error: leanErr } = await runOp([stripOversizedBase64(rows[0])]);
+          return leanErr;
+        }
+      }
+      return error;
+    };
+
+    const BATCH_SIZE = 15;
     for (let i = 0; i < payloads.length; i += BATCH_SIZE) {
       const chunk = payloads.slice(i, i + BATCH_SIZE);
-      const { error: batchErr } = await supabase.from('products').upsert(chunk, { onConflict: 'sku' });
+      const batchErr = await execProductWrite(chunk, 'upsert_sku');
       if (batchErr) {
         if (batchErr.code === '42P10' || String(batchErr.message || '').includes('ON CONFLICT')) {
           // Fallback resiliente quando a tabela products no banco não possui UNIQUE constraint em sku:
@@ -1465,13 +1537,13 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
           });
 
           if (toUpdate.length > 0) {
-            const { error: updErr } = await supabase.from('products').upsert(toUpdate, { onConflict: 'id' });
+            const updErr = await execProductWrite(toUpdate, 'upsert_id');
             if (updErr) {
               reportError('Falha ao atualizar lote de produtos no Supabase', updErr, `Lote ${i / BATCH_SIZE + 1}`);
             }
           }
           if (toInsert.length > 0) {
-            const { error: insErr } = await supabase.from('products').insert(toInsert);
+            const insErr = await execProductWrite(toInsert, 'insert');
             if (insErr) {
               reportError('Falha ao inserir novos produtos no Supabase', insErr, `Lote ${i / BATCH_SIZE + 1}`);
             }
