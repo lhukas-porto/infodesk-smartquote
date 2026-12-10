@@ -3507,12 +3507,72 @@ export const App: React.FC = () => {
     });
   }, [currentQuote]);
 
+  const handlePrepareQuoteForApproval = useCallback(async (q: Quote): Promise<Quote> => {
+    const cur = currentQuoteRef.current;
+    let bestItems: QuoteItem[] | undefined;
+
+    if (
+      cur &&
+      isSameQuote(cur, q) &&
+      areLegitimateQuoteItems(cur.items) &&
+      !areOnlySyntheticConsolidatedItems(cur.items)
+    ) {
+      bestItems = cur.items;
+    } else {
+      const resolved = await resolveQuoteItems(q, quotes);
+      bestItems = (resolved && resolved.length > 0) ? resolved : q.items;
+    }
+
+    const enrichedItems = (bestItems || []).map(it => {
+      const stockMatch = (productsRef.current || []).find(p =>
+        (it.productId && p.id === it.productId) ||
+        (it.partNumber && p.partNumber && it.partNumber.trim().toLowerCase() === p.partNumber.trim().toLowerCase()) ||
+        (it.name && p.name && normalizeSearchText(p.name) === normalizeSearchText(it.name))
+      );
+      const cachedImg = findProductImageInCache(it.name, it.partNumber);
+      const resolvedImageUrl = (it.imageUrl && it.imageUrl.trim())
+        ? it.imageUrl
+        : (stockMatch?.imageUrl || cachedImg || '');
+      const resolvedSourceUrl = (it.sourceUrl && it.sourceUrl.trim())
+        ? it.sourceUrl
+        : (stockMatch?.sourceUrl || '');
+      const resolvedSupplier = (it.supplier && it.supplier.trim())
+        ? it.supplier
+        : (stockMatch?.supplier || '');
+
+      return {
+        ...it,
+        productId: it.productId || stockMatch?.id,
+        partNumber: (it.partNumber && it.partNumber.trim()) ? it.partNumber : (stockMatch?.partNumber || ''),
+        ncm: (it.ncm && it.ncm.trim()) ? it.ncm : (stockMatch?.ncm || ''),
+        imageUrl: resolvedImageUrl,
+        showImage: Boolean(resolvedImageUrl),
+        sourceUrl: resolvedSourceUrl,
+        supplier: resolvedSupplier
+      };
+    });
+
+    return {
+      ...q,
+      items: enrichedItems
+    };
+  }, [quotes]);
+
   const handleUpdateQuoteFromHistory = useCallback((updatedQuote: Quote) => {
     const nowIso = new Date().toISOString();
     const quoteToPersist: Quote = {
       ...updatedQuote,
       updatedAt: updatedQuote.updatedAt || nowIso
     };
+    if (quoteToPersist.items && quoteToPersist.items.length > 0) {
+      if (quoteToPersist.code) saveQuoteItemsBackup(quoteToPersist.code, quoteToPersist.items);
+      if (quoteToPersist.id) saveQuoteItemsBackup(quoteToPersist.id, quoteToPersist.items);
+      quoteToPersist.items.forEach(it => {
+        if (it.imageUrl && it.imageUrl.trim()) {
+          saveProductImageToCache({ name: it.name, partNumber: it.partNumber }, it.imageUrl.trim(), false);
+        }
+      });
+    }
     setQuotes(prev => {
       const exists = prev.some(q => isSameQuote(q, quoteToPersist));
       const next = exists
@@ -3575,7 +3635,26 @@ export const App: React.FC = () => {
             const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
             const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
             if (remoteTs > existingTs) {
-              map.set(key, { ...existing, ...rq, items: (rq.items && rq.items.length > 0) ? rq.items : existing.items });
+              const remoteHasRealItems = rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items);
+              const mergedItems = remoteHasRealItems
+                ? rq.items.map((remIt, idx) => {
+                    const locIt = existing.items?.[idx] || existing.items?.find(x => (remIt.id && x.id === remIt.id) || (remIt.name && x.name === remIt.name));
+                    if (!locIt) return remIt;
+                    const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
+                    return {
+                      ...remIt,
+                      imageUrl: img,
+                      showImage: Boolean(img),
+                      sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
+                      supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
+                      partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
+                      ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
+                      dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
+                      dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
+                    };
+                  })
+                : existing.items;
+              map.set(key, { ...existing, ...rq, items: mergedItems });
               hasAnyDiff = true;
             }
           }
@@ -3633,10 +3712,34 @@ export const App: React.FC = () => {
             }
             const existing = prevMap.get(rq.id);
             if (!existing) return rq;
+            const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+            const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
+            if (existingTs > remoteTs && existing.items && existing.items.length > 0 && !areOnlySyntheticConsolidatedItems(existing.items)) {
+              return existing;
+            }
+            const remoteHasRealItems = rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items);
+            const mergedItems = remoteHasRealItems
+              ? rq.items.map((remIt, idx) => {
+                  const locIt = existing.items?.[idx] || existing.items?.find(x => (remIt.id && x.id === remIt.id) || (remIt.name && x.name === remIt.name));
+                  if (!locIt) return remIt;
+                  const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
+                  return {
+                    ...remIt,
+                    imageUrl: img,
+                    showImage: Boolean(img),
+                    sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
+                    supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
+                    partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
+                    ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
+                    dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
+                    dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
+                  };
+                })
+              : existing.items;
             return {
               ...existing,
               ...rq,
-              items: (rq.items && rq.items.length > 0) ? rq.items : existing.items
+              items: mergedItems
             };
           });
 
@@ -3983,6 +4086,7 @@ export const App: React.FC = () => {
             onDeleteQuote={handleDeleteQuote}
             onUpdateQuoteStatus={handleUpdateQuoteStatusFromHistory}
             onUpdateQuote={handleUpdateQuoteFromHistory}
+            onPrepareQuoteForApproval={handlePrepareQuoteForApproval}
             onNavigateToPurchases={handleNavigateToPurchases}
             initialStageFilter={historyStageFilter}
             onStageFilterChange={setHistoryStageFilter}

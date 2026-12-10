@@ -50,6 +50,7 @@ interface SentHistoryViewProps {
   onDeleteQuote?: (quote: Quote) => void;
   onUpdateQuoteStatus?: (quoteId: string, newStatus: Quote['status'], quoteCode?: string) => void;
   onUpdateQuote?: (updatedQuote: Quote) => void;
+  onPrepareQuoteForApproval?: (quote: Quote) => Promise<Quote>;
   onNavigateToPurchases?: () => void;
   initialStageFilter?: StageId | 'all';
   onStageFilterChange?: (stage: StageId | 'all') => void;
@@ -177,6 +178,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
   onDeleteQuote,
   onUpdateQuoteStatus,
   onUpdateQuote,
+  onPrepareQuoteForApproval,
   onNavigateToPurchases,
   initialStageFilter = 'all',
   onStageFilterChange,
@@ -186,6 +188,18 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
   onAddFoundQuoteFromCloud
 }) => {
   const [quoteForApproval, setQuoteForApproval] = useState<Quote | null>(null);
+  const handleOpenApprovalModal = async (q: Quote) => {
+    if (onPrepareQuoteForApproval) {
+      try {
+        const prepared = await onPrepareQuoteForApproval(q);
+        setQuoteForApproval(prepared);
+        return;
+      } catch {
+        // Fallback seguro para o objeto original
+      }
+    }
+    setQuoteForApproval(q);
+  };
   const [quoteForWhatsApp, setQuoteForWhatsApp] = useState<Quote | null>(null);
   // REGRA DE OURO DO LUCAS: Padrão histórico completo ('all') para que NENHUMA cotação anterior fique oculta!
   const [dateFilter, setDateFilter] = useState<HistoryDateFilter>('all');
@@ -1226,7 +1240,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
                               type="button"
                               onClick={() => {
                                 if (stage.id === 'approved') {
-                                  setQuoteForApproval(q);
+                                  handleOpenApprovalModal(q);
                                 } else if (onUpdateQuoteStatus) {
                                   onUpdateQuoteStatus(q.id, stage.id, q.code);
                                 }
@@ -1253,7 +1267,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
                     {currentStage === 'approved' && (
                       <button
                         type="button"
-                        onClick={() => setQuoteForApproval(q)}
+                        onClick={() => handleOpenApprovalModal(q)}
                         className="text-xs text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
                         title="Ver e ajustar itens aprovados desta proposta"
                       >
