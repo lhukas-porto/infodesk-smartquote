@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { reportError } from '../services/errorReporter';
 import { 
   Mail, 
   Sparkles, 
@@ -157,6 +158,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
         }
       } catch (err) {
         console.warn('Auto extraction error:', err);
+        reportError('Falha ao Extrair Dados da Imagem', err, 'InboxView - handleImageSelected');
       } finally {
         setIsExtractingPhoto(false);
       }
@@ -299,6 +301,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       }
     } catch (err) {
       console.error('Erro na extração ótica:', err);
+      reportError('Falha na Extração Ótica da Requisição', err, 'InboxView - handleExtractFromCurrentPhoto');
     } finally {
       setIsExtractingPhoto(false);
     }
@@ -509,6 +512,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           estimatedCost: it.estimatedCost || 0
         }));
         setEditableItems(formattedItems);
+        setSelectedEmail(prev => prev ? { ...prev, suggestedItems: formattedItems } : null);
         if (onUpdateEmailDetails) {
           onUpdateEmailDetails(selectedEmail.id, {
             suggestedItems: formattedItems
@@ -517,6 +521,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       }
     } catch (err) {
       console.error('Erro ao extrair itens com IA:', err);
+      reportError('Falha ao Extrair Itens com IA', err, 'InboxView - handleExtractItemsWithAI');
     } finally {
       setIsExtractingItemsAI(false);
     }

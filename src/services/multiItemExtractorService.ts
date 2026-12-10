@@ -34,7 +34,13 @@ export async function extractQuoteItemsWithAI(
     return { items: [], source: 'heuristic_fallback' };
   }
 
-  const activeApiKey = apiKey || localStorage.getItem('infodesk_gemini_api_key') || localStorage.getItem('gemini_api_key') || '';
+  let storedKey = '';
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      storedKey = localStorage.getItem('infodesk_gemini_api_key') || localStorage.getItem('gemini_api_key') || '';
+    } catch { /* ignore */ }
+  }
+  const activeApiKey = apiKey || storedKey;
 
   // Se não houver chave e não estiver em ambiente web com proxy, utiliza imediatamente a engine determinística
   if (!activeApiKey && typeof window === 'undefined') {
@@ -99,22 +105,28 @@ Regras:
       const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!candidateText) continue;
 
-      let parsed = JSON.parse(candidateText);
+      const jsonMatch = candidateText.match(/(\[[\s\S]*\]|\{[\s\S]*\})/);
+      const cleanJsonText = jsonMatch ? jsonMatch[1] : candidateText;
+      let parsed = JSON.parse(cleanJsonText);
       if (!Array.isArray(parsed) && parsed.items && Array.isArray(parsed.items)) {
         parsed = parsed.items;
       }
 
       if (!Array.isArray(parsed)) continue;
 
-      const cleanedItems: ExtractedMultiItem[] = parsed.map((item: any) => ({
-        name: String(item.name || item.description || 'Produto').trim(),
-        description: String(item.description || item.name || '').trim(),
-        partNumber: item.partNumber ? String(item.partNumber).trim() : undefined,
-        quantity: typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1,
-        unit: item.unit ? String(item.unit).trim().toUpperCase() : 'UN',
-        estimatedCost: typeof item.estimatedCost === 'number' && item.estimatedCost > 0 ? item.estimatedCost : 0,
-        ncm: item.ncm ? String(item.ncm).replace(/[^0-9]/g, '') : undefined
-      }));
+      const cleanedItems: ExtractedMultiItem[] = parsed.map((item: any) => {
+        const parsedQty = Number(item.quantity);
+        const parsedCost = Number(item.estimatedCost);
+        return {
+          name: String(item.name || item.description || 'Produto').trim(),
+          description: String(item.description || item.name || '').trim(),
+          partNumber: item.partNumber ? String(item.partNumber).trim() : undefined,
+          quantity: !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+          unit: item.unit ? String(item.unit).trim().toUpperCase() : 'UN',
+          estimatedCost: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : 0,
+          ncm: item.ncm ? String(item.ncm).replace(/[^0-9]/g, '') : undefined
+        };
+      });
 
       if (cleanedItems.length === 0) continue;
 
@@ -140,6 +152,7 @@ Regras:
       estimatedCost: it.estimatedCost,
       ncm: it.ncm
     })),
-    source: 'heuristic_fallback'
+    source: 'heuristic_fallback',
+    error: 'Todos os modelos Gemini falharam; extração feita via fallback heurístico local.'
   };
 }

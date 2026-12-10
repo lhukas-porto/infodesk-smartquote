@@ -264,12 +264,13 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // Validação de Content-Type: deve ser imagem
+    // Validação de Content-Type: deve ser imagem (bloqueia SVG pelo risco de XSS inline)
     const rawContentType = finalResponse.headers.get('content-type') || 'image/jpeg';
     const cleanContentType = rawContentType.split(';')[0].trim().toLowerCase();
-    if (!cleanContentType.startsWith('image/')) {
-      return res.status(400).json({ success: false, error: 'O recurso solicitado não é uma imagem válida.' });
+    if (!cleanContentType.startsWith('image/') || cleanContentType === 'image/svg+xml') {
+      return res.status(400).json({ success: false, error: 'O recurso solicitado não é uma imagem permitida.' });
     }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
 
     // Limitação de tamanho de payload para prevenir DoS por saturação de memória (máximo 12MB)
     const contentLength = finalResponse.headers.get('content-length');

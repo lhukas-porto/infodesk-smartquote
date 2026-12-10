@@ -291,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       if (isApproved) {
         if (q.items && q.items.length > 0) {
-          const approvedItems = q.items.filter(it => !(it.approved === false && it.approvedQuantity === 0));
+          const approvedItems = q.items.filter(it => !(it.approved === false && it.approvedQuantity === 0) && !(it.isOptional && it.approved !== true));
           if (approvedItems.length > 0) {
             quoteHasApprovedItems = true;
             for (const it of approvedItems) {
@@ -318,10 +318,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           quoteHasApprovedItems = true;
           quoteApprovedRevenue = q.approvedTotalAmount !== undefined ? Number(q.approvedTotalAmount) : amt;
           const markup = q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 35;
-          const estProdCost = markup > 0 ? quoteApprovedRevenue / (1 + (markup / 100)) : quoteApprovedRevenue;
           const estTax = q.totalTaxes !== undefined && q.totalTaxes > 0 ? Number(q.totalTaxes) : (quoteApprovedRevenue * ((q.globalTaxPercent ?? 9.1) / 100));
-          const estShip = Number(q.totalShipping || 0);
-          quoteApprovedRealCost = estProdCost + estShip + estTax;
+          const netRev = Math.max(0, quoteApprovedRevenue - estTax);
+          const estBaseCost = markup > 0 ? netRev / (1 + (markup / 100)) : netRev;
+          quoteApprovedRealCost = estBaseCost + estTax;
         }
 
         if (quoteApprovedRevenue <= 0 && q.approvedTotalAmount && q.approvedTotalAmount > 0) {
@@ -426,7 +426,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }));
 
     // Radar de Oportunidades Quentes (Propostas em Negociação Ativa ou Enviadas recentes)
-    const hotOpportunities = filteredQuotes
+    const hotOpportunities = uniqueQuotes
       .filter(q => q.status === 'negotiating' || q.status === 'sent')
       .sort((a, b) => (b.totalAmount || 0) - (a.totalAmount || 0))
       .slice(0, 3);
@@ -434,7 +434,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     // Fallback se não houver cotações em negociação: pega as maiores propostas ativas
     const displayOpportunities = hotOpportunities.length > 0 
       ? hotOpportunities 
-      : filteredQuotes
+      : uniqueQuotes
           .filter(q => q.status !== 'rejected' && q.status !== 'lost')
           .sort((a, b) => (b.totalAmount || 0) - (a.totalAmount || 0))
           .slice(0, 3);

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { reportError } from '../services/errorReporter';
 import { 
   Send, 
   Mail, 
@@ -293,22 +294,22 @@ export const EmailSendModal: React.FC<EmailSendModalProps> = ({
       // Baixa o PDF oficial automaticamente
       try {
         const { downloadQuotePdf } = await import('../utils/pdfExport');
-        await downloadQuotePdf(quote, settings);
+        await downloadQuotePdf(quote, settings, clientLogoDataUrl);
       } catch (pdfErr) {
-        console.warn('Erro ao disparar download do PDF para anexo mailto:', pdfErr);
+        reportError('Falha ao Gerar PDF para Envio no Outlook', pdfErr, 'EmailSendModal - handleMailtoFallback');
       }
 
       const mailtoUrl = `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(executiveSummary)}`;
       window.open(mailtoUrl, '_self');
     } catch (err: any) {
-      console.warn('Falha no mailto fallback:', err);
+      reportError('Falha ao Abrir Cliente de E-mail (mailto)', err, 'EmailSendModal - handleMailtoFallback');
     }
   };
 
   const repFirst = (settings.representativeName || '').trim().split(/\s+/)[0] || 'Lucas';
   const trade = (settings.tradeName || 'Infodesk').trim();
   const senderDisplayName = `${repFirst} - ${trade}`;
-  const senderEmail = (connectedUserEmail || 'lucas@infodesk.net.br').toLowerCase();
+  const senderEmail = (connectedUserEmail || settings.googleAccountEmail || settings.email || 'lucas@infodesk.net.br').toLowerCase();
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4">

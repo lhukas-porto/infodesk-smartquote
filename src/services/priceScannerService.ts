@@ -3041,8 +3041,8 @@ export function enrichProductHeuristically(rawQuery: string, quantity: number = 
         dimensions: prod.dimensions || '20cm x 18cm x 7cm',
         suggestedPrice: prod.suggestedPrice || 199.00,
         costPrice: prod.costPrice || 130.00,
-        description: '',
-        specifications: [],
+        description: prod.description || '',
+        specifications: prod.specifications || [],
         quantity: quantity > 0 ? quantity : 1,
         unit: finalUnit,
         confidence: 'Alta - Identificação Concluída (Catálogo Canônico)'
@@ -3264,8 +3264,8 @@ export function enrichProductHeuristically(rawQuery: string, quantity: number = 
       dimensions,
       suggestedPrice: 0,
       costPrice: 0,
-      description: '',
-      specifications: [],
+      description: desc,
+      specifications: specs,
       quantity: quantity > 0 ? quantity : 1,
       unit: finalUnit,
       confidence: 'Alta - Identificação Concluída'
@@ -3327,8 +3327,8 @@ export function enrichProductHeuristically(rawQuery: string, quantity: number = 
     dimensions: arch.dimensions,
     suggestedPrice: arch.suggestedPrice,
     costPrice: arch.costPrice,
-    description: '',
-    specifications: [],
+    description: `${stdName} com qualidade profissional e especificações técnicas validadas para uso corporativo.`,
+    specifications: dynamicSpecs,
     quantity: quantity > 0 ? quantity : 1,
     unit: finalUnit,
     confidence: 'Alta - Identificação Concluída'
@@ -3441,7 +3441,7 @@ async function tryGroqFallback(
       if (Array.isArray(item.images)) {
         gallery = item.images.filter((u: any) => typeof u === 'string' && u.startsWith('http'));
       }
-      if (customerPhotoUrls.length > 0) {
+      if (customerPhotoUrls.length > 0 && list.length === 1) {
         gallery = [...customerPhotoUrls, ...gallery];
       }
 

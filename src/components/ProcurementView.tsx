@@ -89,6 +89,7 @@ export type ProcurementPeriodPreset =
   | 'this_year' 
   | 'last_30_days' 
   | 'last_12_months' 
+  | 'custom'
   | 'all';
 
 type ViewModeOption = 'items' | 'quotes' | 'suppliers' | 'reference';
@@ -395,8 +396,15 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       return { startStr: formatYmd(start), endStr: formatYmd(now) };
     }
 
+    if (periodPreset === 'custom') {
+      return {
+        startStr: customStartDate || null,
+        endStr: customEndDate || null
+      };
+    }
+
     return { startStr: null, endStr: null };
-  }, [periodPreset, referenceDate]);
+  }, [periodPreset, referenceDate, customStartDate, customEndDate]);
 
   // 5. Estado do Modal de Registro de Compra (para itens pendentes de propostas ou diretos)
   const [activeItemForPurchase, setActiveItemForPurchase] = useState<ProcurementItem | null>(null);
@@ -1104,10 +1112,16 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       }
 
       // 4. Filtro Oficial de Período (< [ Outubro de 2026 v ] >)
-      if (periodPreset !== 'all' && (periodDateRange.startStr || periodDateRange.endStr)) {
+      // Na aba 'pending' ("A Comprar"), só restringe por período se o usuário selecionou explicitamente um intervalo customizado;
+      // caso contrário, não esconde itens pendentes aprovados no mês anterior.
+      if (periodPreset !== 'all' && (statusFilter !== 'pending' || periodPreset === 'custom') && (periodDateRange.startStr || periodDateRange.endStr)) {
         const rawDate = item.purchasedAt || item.approvedAt || (item as any).createdAt;
         if (!rawDate) return false;
-        const itemDateStr = rawDate.split('T')[0];
+        let itemDateStr = String(rawDate).split('T')[0].trim();
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(itemDateStr)) {
+          const [dd, mm, yyyy] = itemDateStr.split('/');
+          itemDateStr = `${yyyy}-${mm}-${dd}`;
+        }
         if (periodDateRange.startStr && itemDateStr < periodDateRange.startStr) return false;
         if (periodDateRange.endStr && itemDateStr > periodDateRange.endStr) return false;
       }
@@ -1385,9 +1399,9 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       if (item.purchaseStatus === 'purchased') {
         g.purchasedCount++;
       }
-      const shipCost = item.actualShippingCost !== undefined ? item.actualShippingCost : (item.quotedShippingCost || 0);
+      const shipCost = item.actualShippingCost !== undefined ? item.actualShippingCost : (item.quotedShippingCost ?? 0);
       g.totalQuotedRevenue += item.quotedTotalPrice;
-      g.totalQuotedCost += (item.quotedCostPrice * item.quantity) + (item.quotedShippingCost || shipCost);
+      g.totalQuotedCost += (item.quotedCostPrice * item.quantity) + (item.quotedShippingCost ?? shipCost);
       g.totalActualCost += (item.actualCostPrice !== undefined ? item.actualCostPrice : (item.quotedCostPrice * item.quantity)) + shipCost;
     });
 
@@ -1426,10 +1440,10 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
         };
         map.set(supp, g);
       }
-      const ship = item.actualShippingCost !== undefined ? item.actualShippingCost : (item.quotedShippingCost || 0);
+      const ship = item.actualShippingCost !== undefined ? item.actualShippingCost : (item.quotedShippingCost ?? 0);
       g.items.push(item);
       g.totalQuantity += item.quantity;
-      g.totalEstimatedCost += (item.quotedCostPrice * item.quantity) + (item.quotedShippingCost || ship);
+      g.totalEstimatedCost += (item.quotedCostPrice * item.quantity) + (item.quotedShippingCost ?? ship);
       g.totalActualCost += (item.actualCostPrice !== undefined ? item.actualCostPrice : (item.quotedCostPrice * item.quantity)) + ship;
       if (item.purchaseStatus === 'pending') g.pendingCount++;
       if (item.purchaseStatus === 'purchased') g.purchasedCount++;
@@ -2618,6 +2632,7 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
               <option value="this_year">Este ano</option>
               <option value="last_30_days">Últimos 30 dias</option>
               <option value="last_12_months">Últimos 12 meses</option>
+              <option value="custom">Personalizado (De / Até)</option>
               <option value="all">Todo o período</option>
             </select>
           </div>
@@ -2678,7 +2693,7 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
         </div>
 
         {/* Linha Opcional: Intervalo Customizado De / Até */}
-        {periodFilter === 'custom' && (
+        {(periodPreset === 'custom' || periodFilter === 'custom') && (
           <div className="p-3 bg-sky-50/60 border border-sky-200/80 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-3 animate-fadeIn">
             <div>
               <label className="block text-[10px] font-bold text-sky-800 uppercase mb-1">
@@ -4632,7 +4647,8 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
       : (item.quantity > 0 ? costPaid / item.quantity : item.quotedCostPrice);
     const fretePaid = item.actualShippingCost || 0;
     const revenue = item.quotedTotalPrice;
-    const tax = revenue * (item.taxPercent / 100);
+    const itemTaxPct = item.actualTaxPercent ?? item.taxPercent ?? defaultTax;
+    const tax = revenue * (itemTaxPct / 100);
     const profit = revenue - costPaid - fretePaid - tax;
     const roi = (costPaid + fretePaid + tax) > 0 ? (profit / (costPaid + fretePaid + tax)) * 100 : 0;
     const quotedTotalCost = item.quotedCostPrice * item.quantity;

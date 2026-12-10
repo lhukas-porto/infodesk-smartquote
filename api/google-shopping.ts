@@ -72,7 +72,7 @@ export default async function handler(req: any, res: any) {
     'Access-Control-Allow-Headers',
     'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
   );
-  res.setHeader('Cache-Control', 's-maxage=1800, stale-while-revalidate=86400');
+  res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -96,7 +96,11 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const rawQ = (req.query?.q as string) || (req.body?.q as string) || '';
+    let bodyObj: any = req.body;
+    if (typeof bodyObj === 'string') {
+      try { bodyObj = JSON.parse(bodyObj); } catch { bodyObj = {}; }
+    }
+    const rawQ = (req.query?.q as string) || (bodyObj?.q as string) || '';
     const q = rawQ.trim().slice(0, 140);
     if (!q) {
       return res.status(200).json({ success: false, reason: 'empty_query', offers: [] });
@@ -106,7 +110,7 @@ export default async function handler(req: any, res: any) {
     const apiKey = 
       process.env.SERPAPI_API_KEY || 
       process.env.VALUESERP_API_KEY || 
-      (req.body?.apiKey as string) || 
+      (bodyObj?.apiKey as string) || 
       '';
 
     if (!apiKey) {
@@ -123,7 +127,14 @@ export default async function handler(req: any, res: any) {
     // 1. Tentativa via SerpApi (Google Shopping)
     try {
       const serpUrl = `https://serpapi.com/search.json?engine=google_shopping&q=${encodeURIComponent(q)}&gl=br&hl=pt&google_domain=google.com.br&api_key=${encodeURIComponent(apiKey)}`;
-      const serpRes = await fetch(serpUrl, { headers: { 'Accept': 'application/json' } });
+      const serpCtrl = new AbortController();
+      const serpTimer = setTimeout(() => serpCtrl.abort(), 8000);
+      let serpRes: Response;
+      try {
+        serpRes = await fetch(serpUrl, { headers: { 'Accept': 'application/json' }, signal: serpCtrl.signal });
+      } finally {
+        clearTimeout(serpTimer);
+      }
       
       if (serpRes.ok) {
         const data = await serpRes.json();
@@ -165,7 +176,14 @@ export default async function handler(req: any, res: any) {
     if (offers.length === 0) {
       try {
         const valUrl = `https://api.valueserp.com/search?api_key=${encodeURIComponent(apiKey)}&search_type=shopping&q=${encodeURIComponent(q)}&gl=br&hl=pt&google_domain=google.com.br`;
-        const valRes = await fetch(valUrl, { headers: { 'Accept': 'application/json' } });
+        const valCtrl = new AbortController();
+        const valTimer = setTimeout(() => valCtrl.abort(), 8000);
+        let valRes: Response;
+        try {
+          valRes = await fetch(valUrl, { headers: { 'Accept': 'application/json' }, signal: valCtrl.signal });
+        } finally {
+          clearTimeout(valTimer);
+        }
 
         if (valRes.ok) {
           const valData = await valRes.json();

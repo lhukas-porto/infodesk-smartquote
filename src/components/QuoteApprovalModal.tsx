@@ -178,6 +178,7 @@ export const QuoteApprovalModal: React.FC<QuoteApprovalModalProps> = ({
       return {
         ...item,
         id: item.id || key,
+        isOptional: isApproved ? false : item.isOptional,
         approved: isApproved,
         approvedQuantity: isApproved ? validQty : 0,
         clientOrderNumber: oc || item.clientOrderNumber,

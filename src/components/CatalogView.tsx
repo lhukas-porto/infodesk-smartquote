@@ -292,7 +292,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
 
   const categories = React.useMemo(() => {
-    return ['all', ...Array.from(new Set(products.map(p => p.category).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
+    return ['all', ...Array.from(new Set(products.map(p => normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos')).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
   }, [products]);
 
   const filteredProducts = React.useMemo(() => {
@@ -303,7 +303,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                             normalizeSearchText(p.sku).includes(term) ||
                             normalizeSearchText(p.partNumber).includes(term) ||
                             normalizeSearchText(p.description).includes(term);
-      const matchesCat = selectedCategory === 'all' || p.category === selectedCategory;
+      const matchesCat = selectedCategory === 'all' || normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos') === selectedCategory;
       return matchesSearch && matchesCat;
     });
   }, [products, deferredSearchTerm, selectedCategory]);
@@ -397,6 +397,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           let updatedCount = 0;
           let addedCount = 0;
 
+          const syncedBatch: Product[] = [];
           setProducts(prev => {
             const next = [...prev];
             parsed.forEach(newItem => {
@@ -417,21 +418,26 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               });
 
               if (existingIdx >= 0) {
-                next[existingIdx] = {
+                const updatedProd = {
                   ...next[existingIdx],
                   ...newItem,
                   id: next[existingIdx].id
                 };
+                next[existingIdx] = updatedProd;
+                syncedBatch.push(updatedProd);
                 updatedCount++;
               } else {
                 next.unshift(newItem);
+                syncedBatch.push(newItem);
                 addedCount++;
               }
             });
             saveProducts(next);
             return next;
           });
-          syncBatchProductsToSupabase(parsed);
+          syncBatchProductsToSupabase(syncedBatch.length > 0 ? syncedBatch : parsed).catch(err => {
+            reportError('Falha ao Sincronizar Importação CSV no Banco', err, 'CatalogView - handleFileUpload');
+          });
           setImportStatus(`Importação concluída: ${addedCount} novos adicionados e ${updatedCount} existentes atualizados.`);
           setTimeout(() => setImportStatus(null), 4000);
         }
@@ -733,17 +739,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     }
 
     setProducts(prev => {
-      const normName = normalizeSearchText(finalProd.name);
-      const normPn = (finalProd.partNumber || '').trim().toLowerCase();
-      const normSku = (finalProd.sku || '').trim().toLowerCase();
-
       const next = prev.map(p => {
-        const isSameId = p.id === finalProd.id;
-        const isSamePn = Boolean(normPn && normPn.length >= 3 && (p.partNumber || '').trim().toLowerCase() === normPn);
-        const isSameSku = Boolean(normSku && !normSku.startsWith('inf-auto-') && (p.sku || '').trim().toLowerCase() === normSku);
-        const isSameName = Boolean(normName && normName.length >= 3 && normalizeSearchText(p.name) === normName);
-
-        if (isSameId || isSamePn || isSameSku || isSameName) {
+        if (p.id === finalProd.id) {
           return {
             ...p,
             ...finalProd,

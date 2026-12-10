@@ -297,8 +297,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
 
     if (onUpdateQuote) {
       onUpdateQuote(updated);
-    }
-    if (onUpdateQuoteStatus) {
+    } else if (onUpdateQuoteStatus) {
       onUpdateQuoteStatus(quoteForLoss.id, 'lost', quoteForLoss.code);
     }
     setQuoteForLoss(null);
@@ -529,6 +528,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
 
   // 3. Lista final filtrada por estágio, busca textual e ordenada
   const filteredQuotes = useMemo(() => {
+    if (isVisible === false) return [];
     // Propostas comerciais válidas completas
     const validQuotes = quotes.filter(q => 
       (q.status && q.status !== 'draft') || 
@@ -629,6 +629,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
 
   // Busca automática na nuvem (Supabase) quando o usuário digita um código/cliente e não há resultado local
   useEffect(() => {
+    if (isVisible === false) return;
     const term = deferredSearchTerm.trim();
     if (term.length < 3 || filteredQuotes.length > 0 || isSearchingCloud || cloudSearchedTerm === term) {
       return;

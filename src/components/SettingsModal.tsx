@@ -455,13 +455,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     e.preventDefault();
     setIsSaving(true);
 
-    const cleanMarkup = markupInput.replace('%', '').trim().replace(',', '.');
-    const cleanTax = taxInput.replace('%', '').trim().replace(',', '.');
-    const cleanDollar = dollarRateInput.replace('R$', '').trim().replace(/\./g, '').replace(',', '.');
+    const parsePtBrNumber = (raw: string): number => {
+      const cleaned = raw.replace('R$', '').replace('%', '').trim();
+      if (!cleaned) return NaN;
+      const normalized = cleaned.includes(',')
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned;
+      return parseFloat(normalized);
+    };
 
-    const parsedMarkup = parseFloat(cleanMarkup);
-    const parsedTax = parseFloat(cleanTax);
-    const parsedDollar = parseFloat(cleanDollar);
+    const parsedMarkup = parsePtBrNumber(markupInput);
+    const parsedTax = parsePtBrNumber(taxInput);
+    const parsedDollar = parsePtBrNumber(dollarRateInput);
 
     const cleanEmail = (form.email || form.googleAccountEmail || 'lucas@infodesk.net.br').trim().toLowerCase().replace('@infodesk.com.br', '@infodesk.net.br');
     const cleanGoogleEmail = (form.googleAccountEmail || cleanEmail || 'lucas@infodesk.net.br').trim().toLowerCase().replace('@infodesk.com.br', '@infodesk.net.br');
@@ -474,7 +479,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       defaultMarkupPercent: !isNaN(parsedMarkup) && parsedMarkup >= 0 ? parsedMarkup : (form.defaultMarkupPercent ?? 23.5),
       defaultTaxPercent: !isNaN(parsedTax) && parsedTax >= 0 ? parsedTax : (form.defaultTaxPercent ?? 9.1),
       dailyDollarRate: !isNaN(parsedDollar) && parsedDollar > 0 ? parsedDollar : (form.dailyDollarRate ?? 5.60),
-      defaultShippingCost: 0
+      defaultShippingCost: form.defaultShippingCost ?? settings.defaultShippingCost ?? 0
     };
 
     saveSettings(updatedForm);
@@ -768,14 +773,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={dollarRateInput}
                     onChange={(e) => {
                       setDollarRateInput(e.target.value);
-                      const clean = e.target.value.replace('R$', '').trim().replace(/\./g, '').replace(',', '.');
+                      const val = e.target.value.replace('R$', '').trim();
+                      const clean = val.includes(',') ? val.replace(/\./g, '').replace(',', '.') : val;
                       const parsed = parseFloat(clean);
                       if (!isNaN(parsed) && parsed > 0) {
                         setForm(prev => ({ ...prev, dailyDollarRate: parsed }));
                       }
                     }}
                     onBlur={() => {
-                      const clean = dollarRateInput.replace('R$', '').trim().replace(/\./g, '').replace(',', '.');
+                      const val = dollarRateInput.replace('R$', '').trim();
+                      const clean = val.includes(',') ? val.replace(/\./g, '').replace(',', '.') : val;
                       const parsed = parseFloat(clean);
                       if (!isNaN(parsed) && parsed > 0) {
                         setDollarRateInput(parsed.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }));

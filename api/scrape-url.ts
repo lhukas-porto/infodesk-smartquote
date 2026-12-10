@@ -277,10 +277,9 @@ export default async function handler(req: any, res: any) {
 
   const store = identifyStoreFromUrl(targetUrl);
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 9000);
-
     let currentUrl = targetUrl;
     let response: Response | null = null;
     const requestHeaders = {
@@ -332,7 +331,11 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const html = await response.text();
+    const htmlLen = Number(response.headers.get('content-length') || 0);
+    if (htmlLen > 5 * 1024 * 1024) {
+      return res.status(413).json({ success: false, store, error: 'Página excede o limite de 5MB.' });
+    }
+    const html = (await response.text()).slice(0, 5 * 1024 * 1024);
     const { price, title, inStock } = extractPriceAndDetailsFromHtml(html);
 
     if (price && price > 0) {
@@ -359,5 +362,7 @@ export default async function handler(req: any, res: any) {
       store,
       error: isTimeout ? 'Tempo limite de 9s excedido ao conectar com a loja.' : (err?.message || 'Erro ao carregar página.')
     });
+  } finally {
+    clearTimeout(timeout);
   }
 }

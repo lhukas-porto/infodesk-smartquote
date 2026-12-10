@@ -69,6 +69,10 @@ export default async function handler(req: any, res: any) {
 
   try {
     let body = req.body;
+    const rawLength = typeof body === 'string' ? body.length : JSON.stringify(body || {}).length;
+    if (rawLength > 2 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: 'Payload excede o limite máximo de 2MB.' });
+    }
     if (typeof body === 'string') {
       try { body = JSON.parse(body); } catch { body = {}; }
     }

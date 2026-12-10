@@ -498,7 +498,7 @@ export const App: React.FC = () => {
     try {
       await syncClientCompaniesToSupabase(updated);
     } catch (err) {
-      console.warn('Erro ao sincronizar empresas:', err);
+      reportError('Falha ao Sincronizar Empresas no Banco', err, 'App - handleSaveCompanies');
     }
   };
 
@@ -509,7 +509,9 @@ export const App: React.FC = () => {
       if (exists) return prev;
       const next = [email, ...prev];
       saveManualAnalyses(next);
-      syncIncomingEmailsToSupabase(next).catch(() => {});
+      syncIncomingEmailsToSupabase(next).catch(err => {
+        reportError('Falha ao Sincronizar Análise Avulsa no Banco', err, 'App - handleAddManualAnalysis');
+      });
       return next;
     });
   };
@@ -518,7 +520,9 @@ export const App: React.FC = () => {
     setManualAnalyses(prev => {
       const next = prev.filter(a => a.id !== id);
       saveManualAnalyses(next);
-      deleteIncomingEmailFromSupabase(id).catch(() => {});
+      deleteIncomingEmailFromSupabase(id).catch(err => {
+        reportError('Falha ao Excluir Análise Avulsa do Banco', err, 'App - handleDeleteManualAnalysis');
+      });
       return next;
     });
   };
@@ -527,7 +531,9 @@ export const App: React.FC = () => {
     setManualAnalyses(prev => {
       const next = prev.map(a => a.id === id ? { ...a, ...updates } : a);
       saveManualAnalyses(next);
-      syncIncomingEmailsToSupabase(next).catch(() => {});
+      syncIncomingEmailsToSupabase(next).catch(err => {
+        reportError('Falha ao Atualizar Análise Avulsa no Banco', err, 'App - handleUpdateManualAnalysis');
+      });
       return next;
     });
   };
@@ -562,7 +568,11 @@ export const App: React.FC = () => {
     });
     setClientCompanies(updated);
     saveClientCompanies(updated);
-    await syncClientCompaniesToSupabase(updated);
+    try {
+      await syncClientCompaniesToSupabase(updated);
+    } catch (err) {
+      reportError('Falha ao Atualizar Contatos no Banco', err, 'App - handleDeleteContact');
+    }
   };
 
   const handleSaveSettings = async (newSettings: CompanySettings) => {
@@ -3597,6 +3607,43 @@ export const App: React.FC = () => {
 
   const lastAutoCloudSyncRef = useRef<number>(0);
 
+  const mergeRemoteQuoteSafely = (rq: Quote, existing: Quote): Quote => {
+    const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+    const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
+    const existingHasRealItems = Boolean(existing.items && existing.items.length > 0 && !areOnlySyntheticConsolidatedItems(existing.items));
+    if (existingTs > remoteTs && existingHasRealItems) {
+      return existing;
+    }
+    const remoteHasRealItems = Boolean(rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items));
+    const mergedItems = remoteHasRealItems
+      ? rq.items.map(remIt => {
+          const locIt = existing.items?.find(x =>
+            (remIt.id && x.id === remIt.id) ||
+            (remIt.itemNumber !== undefined && x.itemNumber === remIt.itemNumber && remIt.name && x.name === remIt.name) ||
+            (remIt.name && x.name === remIt.name)
+          );
+          if (!locIt) return remIt;
+          const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
+          return {
+            ...remIt,
+            imageUrl: img,
+            showImage: Boolean(img),
+            sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
+            supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
+            partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
+            ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
+            dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
+            dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
+          };
+        })
+      : existing.items;
+    return {
+      ...existing,
+      ...rq,
+      items: mergedItems
+    };
+  };
+
   const syncQuotesAutoInBackground = useCallback(async () => {
     if (!authenticatedUserEmail || !isSupabaseConfigured) return;
     const now = Date.now();
@@ -3608,63 +3655,35 @@ export const App: React.FC = () => {
       if (!remoteQuotes || remoteQuotes.length === 0) return;
 
       setQuotes(prev => {
-        const activeEditingCode = normalizeQuoteCode(currentQuoteRef.current?.code);
-        const activeEditingId = currentQuoteRef.current?.id;
-        const map = new Map<string, Quote>();
-        prev.forEach(q => {
-          const key = q.id || normalizeQuoteCode(q.code);
-          if (key) map.set(key, q);
-        });
-
+        const cur = currentQuoteRef.current;
+        let next = [...prev];
         let hasAnyDiff = false;
+
         remoteQuotes.forEach(rq => {
-          const key = rq.id || normalizeQuoteCode(rq.code);
-          if (!key) return;
+          if (isQuoteDeleted(rq)) return;
           // Não sobrescreve a proposta que o usuário está editando ativamente no momento
-          if (
-            (activeEditingId && rq.id === activeEditingId) ||
-            (activeEditingCode && normalizeQuoteCode(rq.code) === activeEditingCode)
-          ) {
-            return;
-          }
-          const existing = map.get(key);
-          if (!existing) {
-            map.set(key, rq);
+          if (cur && isSameQuote(cur, rq)) return;
+
+          const existingIdx = next.findIndex(q => isSameQuote(q, rq));
+          if (existingIdx < 0) {
+            next.unshift(rq);
             hasAnyDiff = true;
           } else {
-            const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
-            const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
-            if (remoteTs > existingTs) {
-              const remoteHasRealItems = rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items);
-              const mergedItems = remoteHasRealItems
-                ? rq.items.map((remIt, idx) => {
-                    const locIt = existing.items?.[idx] || existing.items?.find(x => (remIt.id && x.id === remIt.id) || (remIt.name && x.name === remIt.name));
-                    if (!locIt) return remIt;
-                    const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
-                    return {
-                      ...remIt,
-                      imageUrl: img,
-                      showImage: Boolean(img),
-                      sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
-                      supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
-                      partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
-                      ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
-                      dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
-                      dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
-                    };
-                  })
-                : existing.items;
-              map.set(key, { ...existing, ...rq, items: mergedItems });
+            const existing = next[existingIdx];
+            const merged = mergeRemoteQuoteSafely(rq, existing);
+            if (merged !== existing) {
+              next[existingIdx] = merged;
               hasAnyDiff = true;
             }
           }
         });
 
         if (!hasAnyDiff) return prev;
-        return Array.from(map.values());
+        saveQuotes(next);
+        return next;
       });
-    } catch {
-      // Falha pontual em background não deve interromper o fluxo de navegação
+    } catch (err) {
+      console.warn('[AutoSync] Falha ao sincronizar propostas em background:', err);
     }
   }, [authenticatedUserEmail]);
 
@@ -3695,52 +3714,18 @@ export const App: React.FC = () => {
         const remoteQuotes = await fetchAllQuotesFromSupabaseFull();
         if (!remoteQuotes) return;
         setQuotes(prev => {
-          const activeCode = normalizeQuoteCode(currentQuoteRef.current?.code);
-          const activeId = currentQuoteRef.current?.id;
+          const cur = currentQuoteRef.current;
           const validRemote = remoteQuotes.filter(rq => !isQuoteDeleted(rq));
           const remoteIds = new Set(validRemote.map(r => r.id).filter(Boolean));
           const remoteCodes = new Set(validRemote.map(r => normalizeQuoteCode(r.code)).filter(Boolean));
 
-          const prevMap = new Map<string, Quote>();
-          prev.forEach(q => {
-            if (q.id) prevMap.set(q.id, q);
-          });
-
           const nextList: Quote[] = validRemote.map(rq => {
-            if ((activeId && rq.id === activeId) || (activeCode && normalizeQuoteCode(rq.code) === activeCode)) {
-              return prevMap.get(rq.id) || rq;
+            const existing = prev.find(lq => isSameQuote(lq, rq));
+            if (cur && isSameQuote(cur, rq)) {
+              return existing || cur;
             }
-            const existing = prevMap.get(rq.id);
             if (!existing) return rq;
-            const existingTs = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
-            const remoteTs = rq.updatedAt ? new Date(rq.updatedAt).getTime() : 0;
-            if (existingTs > remoteTs && existing.items && existing.items.length > 0 && !areOnlySyntheticConsolidatedItems(existing.items)) {
-              return existing;
-            }
-            const remoteHasRealItems = rq.items && rq.items.length > 0 && !areOnlySyntheticConsolidatedItems(rq.items);
-            const mergedItems = remoteHasRealItems
-              ? rq.items.map((remIt, idx) => {
-                  const locIt = existing.items?.[idx] || existing.items?.find(x => (remIt.id && x.id === remIt.id) || (remIt.name && x.name === remIt.name));
-                  if (!locIt) return remIt;
-                  const img = (remIt.imageUrl && remIt.imageUrl.trim()) ? remIt.imageUrl : (locIt.imageUrl || '');
-                  return {
-                    ...remIt,
-                    imageUrl: img,
-                    showImage: Boolean(img),
-                    sourceUrl: (remIt.sourceUrl && remIt.sourceUrl.trim()) ? remIt.sourceUrl : (locIt.sourceUrl || ''),
-                    supplier: (remIt.supplier && remIt.supplier.trim()) ? remIt.supplier : (locIt.supplier || ''),
-                    partNumber: (remIt.partNumber && remIt.partNumber.trim()) ? remIt.partNumber : (locIt.partNumber || ''),
-                    ncm: (remIt.ncm && remIt.ncm.trim()) ? remIt.ncm : (locIt.ncm || ''),
-                    dollarPrice: remIt.dollarPrice ?? locIt.dollarPrice,
-                    dollarSurchargePercent: remIt.dollarSurchargePercent ?? locIt.dollarSurchargePercent
-                  };
-                })
-              : existing.items;
-            return {
-              ...existing,
-              ...rq,
-              items: mergedItems
-            };
+            return mergeRemoteQuoteSafely(rq, existing);
           });
 
           // Mantém apenas rascunhos locais que ainda não têm UUID no Supabase
@@ -3826,25 +3811,20 @@ export const App: React.FC = () => {
       const fullRemote = await fetchAllQuotesFromSupabaseFull();
       if (fullRemote && fullRemote.length > 0) {
         setQuotes(prev => {
-          const map = new Map<string, Quote>();
-          prev.forEach(q => {
-            const key = q.id || q.code;
-            if (key) map.set(key, q);
-          });
+          const cur = currentQuoteRef.current;
+          const next = [...prev];
           fullRemote.forEach(rq => {
-            const key = rq.id || rq.code;
-            if (key) {
-              const existing = map.get(key);
-              if (!existing) {
-                map.set(key, rq);
-              } else {
-                map.set(key, { ...existing, ...rq, items: (rq.items && rq.items.length > 0) ? rq.items : existing.items });
-              }
+            if (isQuoteDeleted(rq)) return;
+            if (cur && isSameQuote(cur, rq)) return;
+            const idx = next.findIndex(q => isSameQuote(q, rq));
+            if (idx < 0) {
+              next.unshift(rq);
+            } else {
+              next[idx] = mergeRemoteQuoteSafely(rq, next[idx]);
             }
           });
-          const merged = Array.from(map.values());
-          saveQuotes(merged);
-          return merged;
+          saveQuotes(next);
+          return next;
         });
         notifySync(`✅ ${fullRemote.length} proposta(s) sincronizadas da nuvem com sucesso!`, 'success');
       } else {

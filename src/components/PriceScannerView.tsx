@@ -1092,9 +1092,19 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
 
     if (itemsToAdd.length === 0) return;
 
-    if (targetItemIndex !== null && onUpdateQuoteItem && itemsToAdd.length === 1) {
+    if (targetItemIndex !== null && onUpdateQuoteItem) {
       onUpdateQuoteItem(targetItemIndex, itemsToAdd[0]);
-      showToast(modes.includes('catalog')
+      if (itemsToAdd.length > 1) {
+        const extras = itemsToAdd.slice(1);
+        if (onAddMultipleToQuote) {
+          onAddMultipleToQuote(extras);
+        } else {
+          extras.forEach(item => onAddToQuote(item));
+        }
+      }
+      showToast(itemsToAdd.length > 1
+        ? `Item substituído e ${itemsToAdd.length - 1} opção adicional inserida na cotação!`
+        : modes.includes('catalog')
         ? `Item substituído pelo produto "${existingCatalogProd?.name}" do catálogo!`
         : `Item "${discovered.standardizedName}" inserido na cotação!`);
       onNavigateToQuote?.();
@@ -1151,7 +1161,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
   const handleAddSingleDiscoveredToQuote = (prod: DiscoveredProduct) => {
     // Cruzar com catálogo existente para verificar se "teoricamente" tem no catálogo
     const catalogMatch = findCatalogMatchDetails(prod, products);
-    const existingInCatalog = catalogMatch && catalogMatch.score >= 70 ? catalogMatch.product : null;
+    const existingInCatalog = catalogMatch && catalogMatch.score >= 60 ? catalogMatch.product : null;
 
     if (existingInCatalog && catalogMatch) {
       const choice = getItemChoice(prod.id);
@@ -1252,7 +1262,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
 
     discoveredProducts.forEach(prod => {
       const catalogMatch = findCatalogMatchDetails(prod, products);
-      const matchedCandidate = catalogMatch && catalogMatch.score >= 70 ? catalogMatch.product : null;
+      const matchedCandidate = catalogMatch && catalogMatch.score >= 60 ? catalogMatch.product : null;
       const existingInCatalog = (matchedCandidate && !usedCatalogIds.has(matchedCandidate.id)) ? matchedCandidate : null;
       if (existingInCatalog) {
         usedCatalogIds.add(existingInCatalog.id);

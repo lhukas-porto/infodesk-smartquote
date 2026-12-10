@@ -214,6 +214,7 @@ export async function fetchQuotesFromSupabase(
     // nem perda de cotações por cache local desatualizado.
     const PAGE_SIZE = 500;
     const quotesData: any[] = [];
+    let hasPaginationError = false;
     for (let offset = 0; offset < limitCount; offset += PAGE_SIZE) {
       const end = Math.min(offset + PAGE_SIZE - 1, limitCount - 1);
       const { data: pageRows, error: pageError } = await supabase
@@ -223,7 +224,9 @@ export async function fetchQuotesFromSupabase(
         .range(offset, end);
 
       if (pageError) {
+        hasPaginationError = true;
         console.warn('Erro ao carregar orçamentos do Supabase:', pageError);
+        reportError('Falha ao Carregar Página de Orçamentos do Supabase', pageError, `Offset: ${offset}`);
         if (quotesData.length === 0) {
           return localQuotes.length > 0 ? localQuotes : null;
         }
@@ -235,14 +238,16 @@ export async function fetchQuotesFromSupabase(
       if (pageRows.length < PAGE_SIZE) break;
     }
 
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(LAST_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
-        if (!canReuseUnchangedLocalItems || options?.forceFull) {
-          localStorage.setItem(LAST_FULL_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
+    if (!hasPaginationError) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(LAST_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
+          if (!canReuseUnchangedLocalItems || options?.forceFull) {
+            localStorage.setItem(LAST_FULL_QUOTES_SYNC_TS_KEY, new Date(nowMs).toISOString());
+          }
         }
-      }
-    } catch { /* ignore */ }
+      } catch { /* ignore */ }
+    }
 
     const reusedItemsByQuoteId: Record<string, QuoteItem[]> = {};
     const quoteIdsToFetchItems: string[] = [];
@@ -282,16 +287,28 @@ export async function fetchQuotesFromSupabase(
         chunks.push(quoteIds.slice(i, i + CHUNK_SIZE));
       }
 
-      const fetchChunkWithRetry = async (chunk: string[]): Promise<any[]> => {
-        const res = await supabase!
-          .from('quote_items')
-          .select('*')
-          .in('quote_id', chunk)
-          .order('item_number', { ascending: true })
-          .limit(2000);
+      const fetchPagedItemsForIds = async (ids: string[]): Promise<{ rows: any[]; error: any }> => {
+        const ITEM_PAGE = 500;
+        const collected: any[] = [];
+        for (let off = 0; off < 10000; off += ITEM_PAGE) {
+          const res = await supabase!
+            .from('quote_items')
+            .select('*')
+            .in('quote_id', ids)
+            .order('item_number', { ascending: true })
+            .range(off, off + ITEM_PAGE - 1);
+          if (res.error) return { rows: collected, error: res.error };
+          if (!res.data || res.data.length === 0) break;
+          collected.push(...res.data);
+          if (res.data.length < ITEM_PAGE) break;
+        }
+        return { rows: collected, error: null };
+      };
 
-        if (!res.error && res.data) {
-          return res.data;
+      const fetchChunkWithRetry = async (chunk: string[]): Promise<any[]> => {
+        const res = await fetchPagedItemsForIds(chunk);
+        if (!res.error) {
+          return res.rows;
         }
 
         // Se deu timeout (57014) ou erro transitório e o lote tiver mais de 3 IDs, divide em sublotes de 3 sequencialmente
@@ -299,17 +316,12 @@ export async function fetchQuotesFromSupabase(
           const recovered: any[] = [];
           for (let s = 0; s < chunk.length; s += 3) {
             const sub = chunk.slice(s, s + 3);
-            const subRes = await supabase!
-              .from('quote_items')
-              .select('*')
-              .in('quote_id', sub)
-              .order('item_number', { ascending: true })
-              .limit(1000);
+            const subRes = await fetchPagedItemsForIds(sub);
             if (subRes.error) {
               console.warn('[Supabase] Erro ao carregar sublote de quote_items:', subRes.error);
               reportError('Falha ao Carregar Itens do Supabase', subRes.error, `Total quotes: ${quoteIds.length}`);
-            } else if (subRes.data) {
-              recovered.push(...subRes.data);
+            } else {
+              recovered.push(...subRes.rows);
             }
           }
           return recovered;
@@ -684,6 +696,8 @@ export async function fetchQuoteItemsByQuoteId(quoteId: string, quoteCode?: stri
       quantity: row.quantity,
       unit: row.unit || 'Un.',
       costPrice: Number(row.cost_price),
+      dollarPrice: row.dollar_price !== undefined && row.dollar_price !== null && Number(row.dollar_price) > 0 ? Number(row.dollar_price) : undefined,
+      dollarSurchargePercent: row.dollar_surcharge_percent !== undefined && row.dollar_surcharge_percent !== null && Number(row.dollar_surcharge_percent) > 0 ? Number(row.dollar_surcharge_percent) : undefined,
       shippingCost: Number(row.shipping_cost || 0),
       taxPercent: Number(row.tax_percent || 6),
       markupPercent: Number(row.markup_percent || 35),
@@ -1036,9 +1050,10 @@ export async function syncQuoteToSupabase(quote: Quote): Promise<void> {
       }
 
       if (itemsInsertError) {
-        // ROLLBACK DEFENSIVO: Restaura imediatamente os itens anteriores para nunca perder dados no banco
+        // ROLLBACK DEFENSIVO: Limpa eventuais lotes parciais e restaura os itens anteriores para nunca duplicar nem perder dados no banco
         if (previousItems && previousItems.length > 0) {
           try {
+            await supabase.from('quote_items').delete().eq('quote_id', savedQuote.id);
             const { error: rollbackErr } = await supabase.from('quote_items').insert(previousItems);
             if (rollbackErr) {
               reportError('Falha ao restaurar itens anteriores após erro no banco', rollbackErr, `Proposta: ${quote.code}`);
@@ -1319,6 +1334,10 @@ export async function syncProductToSupabase(product: Product): Promise<void> {
     description: '',
     category: normalizeToOfficialCategory(product.category || 'Informática, Hardware & Periféricos'),
     cost_price: Number(product.costPrice) || 0,
+    ...(dollarColumnsSupported ? {
+      dollar_price: product.dollarPrice !== undefined && Number(product.dollarPrice) > 0 ? Number(product.dollarPrice) : null,
+      dollar_surcharge_percent: product.dollarSurchargePercent !== undefined && Number(product.dollarSurchargePercent) > 0 ? Number(product.dollarSurchargePercent) : null
+    } : {}),
     unit: product.unit || 'Un.',
     supplier: product.supplier || null,
     stock: product.stock ?? 0,
@@ -1424,9 +1443,16 @@ export async function syncProductToSupabase(product: Product): Promise<void> {
 }
 
 let isBatchSyncingProducts = false;
+let pendingBatchProductsQueue: Product[] | null = null;
 
 export async function syncBatchProductsToSupabase(products: Product[]): Promise<void> {
-  if (!supabase || !products || products.length === 0 || isBatchSyncingProducts) return;
+  if (!supabase || !products || products.length === 0) return;
+  if (isBatchSyncingProducts) {
+    pendingBatchProductsQueue = pendingBatchProductsQueue
+      ? [...pendingBatchProductsQueue, ...products]
+      : [...products];
+    return;
+  }
   isBatchSyncingProducts = true;
   try {
     const seenMap = new Map<string, Product>();
@@ -1462,6 +1488,10 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
       description: '',
       category: normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos'),
       cost_price: Number(p.costPrice) || 0,
+      ...(dollarColumnsSupported ? {
+        dollar_price: p.dollarPrice !== undefined && Number(p.dollarPrice) > 0 ? Number(p.dollarPrice) : null,
+        dollar_surcharge_percent: p.dollarSurchargePercent !== undefined && Number(p.dollarSurchargePercent) > 0 ? Number(p.dollarSurchargePercent) : null
+      } : {}),
       unit: p.unit || 'Un.',
       supplier: p.supplier || null,
       stock: p.stock ?? 0,
@@ -1485,7 +1515,13 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
         return supabase!.from('products').insert(batch);
       };
 
-      const { error } = await runOp(rows);
+      let { error } = await runOp(rows);
+      if (error && isMissingDollarColumnError(error)) {
+        dollarColumnsSupported = false;
+        const stripped = rows.map(({ dollar_price, dollar_surcharge_percent, ...rest }: any) => rest);
+        const retryNoDollar = await runOp(stripped);
+        error = retryNoDollar.error;
+      }
       if (!error) return null;
 
       const isTimeout = error.code === '57014' || String(error.message || '').toLowerCase().includes('statement timeout');
@@ -1563,6 +1599,11 @@ export async function syncBatchProductsToSupabase(products: Product[]): Promise<
     reportError('Erro inesperado ao sincronizar lote de produtos', err, 'Supabase - syncBatchProductsToSupabase');
   } finally {
     isBatchSyncingProducts = false;
+    if (pendingBatchProductsQueue && pendingBatchProductsQueue.length > 0) {
+      const nextBatch = pendingBatchProductsQueue;
+      pendingBatchProductsQueue = null;
+      syncBatchProductsToSupabase(nextBatch).catch(() => {});
+    }
   }
 }
 
@@ -1598,25 +1639,30 @@ export async function deleteProductFromSupabase(
 
     // 1. Exclui por UUID se for UUID válido
     if (isUuid) {
-      await supabase.from('products').delete().eq('id', productIdOrSku);
+      const { error } = await supabase.from('products').delete().eq('id', productIdOrSku);
+      if (error) throw error;
     } else {
       // Se não for UUID, tenta excluir por SKU com esse valor
-      await supabase.from('products').delete().eq('sku', productIdOrSku);
+      const { error } = await supabase.from('products').delete().eq('sku', productIdOrSku);
+      if (error) throw error;
     }
 
     // 2. Exclui por SKU se fornecido
     if (extraSku && extraSku.trim()) {
-      await supabase.from('products').delete().eq('sku', extraSku.trim());
+      const { error } = await supabase.from('products').delete().eq('sku', extraSku.trim());
+      if (error) throw error;
     }
 
     // 3. Exclui por Part Number se fornecido
     if (extraPn && extraPn.trim().length >= 3) {
-      await supabase.from('products').delete().ilike('part_number', extraPn.trim());
+      const { error } = await supabase.from('products').delete().ilike('part_number', extraPn.trim());
+      if (error) throw error;
     }
 
     // 4. Exclui por Nome exato/similar se fornecido
     if (extraName && extraName.trim().length >= 3) {
-      await supabase.from('products').delete().ilike('name', extraName.trim());
+      const { error } = await supabase.from('products').delete().ilike('name', extraName.trim());
+      if (error) throw error;
     }
   } catch (err) {
     console.warn('Erro ao excluir produto no Supabase:', err);
@@ -1799,9 +1845,9 @@ export async function syncClientCompaniesToSupabase(companies: ClientCompany[]):
       }
     }
 
-    // 2. Batch upsert de todos os contatos
+    // 2. Batch upsert de todos os contatos (apenas de empresas válidas persistidas)
     const allContactsPayload: any[] = [];
-    companies.forEach(comp => {
+    validCompanies.forEach(comp => {
       (comp.contacts || []).forEach(ct => {
         allContactsPayload.push({
           id: ct.id,

@@ -958,8 +958,8 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
 
       // Se tiver custo e preço unitário, verifica se a margem gravada está desatualizada
       if (it.costPrice > 0 && it.unitPrice > 0) {
-        const sCost = it.shippingCost ?? globalShipping;
-        const tRate = it.taxPercent ?? globalTax;
+        const sCost = it.shippingCost ?? currentQuote.globalShipping ?? globalShipping;
+        const tRate = it.taxPercent ?? currentQuote.globalTaxPercent ?? globalTax;
         const trueMarkup = calculateMarkupFromUnitPrice(it.unitPrice, it.costPrice, sCost, tRate);
         const marginMismatch = it.markupPercent === undefined || Math.abs(it.markupPercent - trueMarkup) > 0.1;
         if (marginMismatch) return true;
@@ -973,8 +973,8 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
           const expectedTotal = Number(((it.unitPrice || 0) * (it.quantity || 1)).toFixed(2));
           let markup = it.markupPercent;
           if (it.costPrice > 0 && it.unitPrice > 0) {
-            const sCost = it.shippingCost ?? globalShipping;
-            const tRate = it.taxPercent ?? globalTax;
+            const sCost = it.shippingCost ?? prev.globalShipping ?? globalShipping;
+            const tRate = it.taxPercent ?? prev.globalTaxPercent ?? globalTax;
             markup = calculateMarkupFromUnitPrice(it.unitPrice, it.costPrice, sCost, tRate);
           }
           return {
@@ -3009,13 +3009,17 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
   };
 
   const quoteTaxes = currentQuote.totalTaxes ??
-    currentQuote.items.reduce((acc, item) => {
-      const taxRate = (item.taxPercent ?? globalTax ?? 0) / 100;
-      return acc + (item.totalPrice * taxRate);
-    }, 0);
+    currentQuote.items
+      .filter(item => !item.isOptional)
+      .reduce((acc, item) => {
+        const taxRate = (item.taxPercent ?? globalTax ?? 0) / 100;
+        return acc + (item.totalPrice * taxRate);
+      }, 0);
 
   const quoteShipping = currentQuote.totalShipping ??
-    currentQuote.items.reduce((acc, item) => acc + ((item.shippingCost ?? globalShipping ?? 0) * item.quantity), 0);
+    currentQuote.items
+      .filter(item => !item.isOptional)
+      .reduce((acc, item) => acc + ((item.shippingCost ?? globalShipping ?? 0) * item.quantity), 0);
 
   return (
     <div className="space-y-6 pb-24">
@@ -3357,7 +3361,7 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                     const bestLogo = matchedC?.logoUrl || (cands && cands.length > 0 ? cands[0] : undefined);
 
                     setCurrentQuote(prev => {
-                      const isSavedForAnother = (propsQuotes || []).some(q => 
+                      const isSavedForAnother = !isEditingHistoricalQuote && (propsQuotes || []).some(q => 
                         q.id === prev.id && 
                         q.clientCompany && 
                         q.clientCompany.trim().toLowerCase() !== val.trim().toLowerCase()
@@ -3497,7 +3501,7 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                                   const formatted = formatCompanyPrefix(c.name, c.prefix);
                                   const newCode = generateQuoteCode(c.name, new Date(), propsQuotes);
                                   setCurrentQuote(prev => {
-                                    const isSavedForAnother = (propsQuotes || []).some(q => 
+                                    const isSavedForAnother = !isEditingHistoricalQuote && (propsQuotes || []).some(q => 
                                       q.id === prev.id && 
                                       q.clientCompany && 
                                       q.clientCompany.trim().toLowerCase() !== formatted.trim().toLowerCase()
@@ -3903,7 +3907,6 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                                 e.preventDefault();
                                 handleRegisterAndSelectLocation(query);
                               }}
-                              onClick={() => handleRegisterAndSelectLocation(query)}
                               className="w-full text-left p-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 transition flex items-center justify-between gap-2.5 cursor-pointer shadow-2xs group"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
@@ -3949,7 +3952,6 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                                     e.preventDefault();
                                     handleSelectLocation(loc);
                                   }}
-                                  onClick={() => handleSelectLocation(loc)}
                                   className={`w-full text-left p-2 rounded-xl transition flex items-center justify-between gap-3 border cursor-pointer ${
                                     isSelected
                                       ? 'bg-sky-50 border-sky-300'
@@ -4004,7 +4006,6 @@ const QuoteBuilderComponent: React.FC<QuoteBuilderProps> = ({
                                     e.preventDefault();
                                     handleSelectLocation(loc);
                                   }}
-                                  onClick={() => handleSelectLocation(loc)}
                                   className={`w-full text-left p-2 rounded-xl transition flex items-center justify-between gap-3 border cursor-pointer ${
                                     isSelected
                                       ? 'bg-sky-50 border-sky-300'
