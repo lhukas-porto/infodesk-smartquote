@@ -1181,15 +1181,19 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       }
 
       // 4. Filtro Oficial de Período (< [ Outubro de 2026 v ] >)
-      // Na aba 'pending' ("A Comprar"), só restringe por período se o usuário selecionou explicitamente um intervalo customizado;
-      // caso contrário, não esconde itens pendentes aprovados no mês anterior.
-      if (periodPreset !== 'all' && (statusFilter !== 'pending' || periodPreset === 'custom') && (periodDateRange.startStr || periodDateRange.endStr)) {
+      // Sempre respeita rigorosamente o período selecionado pelo usuário em todas as abas.
+      if (periodPreset !== 'all' && (periodDateRange.startStr || periodDateRange.endStr)) {
         const rawDate = item.purchasedAt || item.approvedAt || (item as any).createdAt;
         if (!rawDate) return false;
         let itemDateStr = String(rawDate).split('T')[0].trim();
         if (/^\d{2}\/\d{2}\/\d{4}$/.test(itemDateStr)) {
           const [dd, mm, yyyy] = itemDateStr.split('/');
           itemDateStr = `${yyyy}-${mm}-${dd}`;
+        } else if (!/^\d{4}-\d{2}-\d{2}$/.test(itemDateStr)) {
+          const parsedD = new Date(rawDate);
+          if (!isNaN(parsedD.getTime())) {
+            itemDateStr = formatYmd(parsedD);
+          }
         }
         if (periodDateRange.startStr && itemDateStr < periodDateRange.startStr) return false;
         if (periodDateRange.endStr && itemDateStr > periodDateRange.endStr) return false;
