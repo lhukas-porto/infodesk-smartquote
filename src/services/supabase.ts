@@ -201,14 +201,10 @@ export async function fetchQuotesFromSupabase(
       if (nc) localByCode.set(nc, lq);
     });
 
-    const lastFullSyncRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(LAST_FULL_QUOTES_SYNC_TS_KEY) : null;
-    const lastFullSyncMs = lastFullSyncRaw ? new Date(lastFullSyncRaw).getTime() : 0;
     const nowMs = Date.now();
-    const canReuseUnchangedLocalItems =
-      !options?.forceFull &&
-      localQuotes.length >= 3 &&
-      lastFullSyncMs > 0 &&
-      (nowMs - lastFullSyncMs) < DELTA_SYNC_MAX_AGE_MS;
+    // Economia de Egress: quando forceFull não é exigido, reutiliza itens locais de qualquer proposta
+    // cujo updated_at não mudou no banco (evita re-baixar milhares de quote_items antigos repetidamente).
+    const canReuseUnchangedLocalItems = !options?.forceFull && localQuotes.length > 0;
 
     // Busca PAGINADA completa dos cabeçalhos em quotes para garantir que NUNCA haja corte no limite de 1000 linhas do PostgREST
     // nem perda de cotações por cache local desatualizado.

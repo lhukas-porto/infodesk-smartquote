@@ -3840,9 +3840,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!authenticatedUserEmail || !isSupabaseConfigured) return;
 
+    let lastAuthoritativeRefreshMs = 0;
     const refreshQuotesAuthoritative = async () => {
+      const now = Date.now();
+      if (now - lastAuthoritativeRefreshMs < 20000) return;
+      lastAuthoritativeRefreshMs = now;
       try {
-        const remoteQuotes = await fetchAllQuotesFromSupabaseFull();
+        const remoteQuotes = await fetchQuotesFromSupabase();
         if (!remoteQuotes) return;
         setQuotes(prev => {
           const cur = currentQuoteRef.current;
@@ -3924,12 +3928,12 @@ export const App: React.FC = () => {
       }
     });
 
-    // Fallback leve a cada 60s caso alguma tabela ainda não esteja na publication Realtime
+    // Fallback leve a cada 5 minutos caso alguma tabela ainda não esteja na publication Realtime
     const intervalId = setInterval(() => {
       if (document.visibilityState === 'visible') {
         refreshQuotesAuthoritative();
       }
-    }, 60000);
+    }, 300000);
 
     return () => {
       unsubscribe();
