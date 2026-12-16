@@ -590,6 +590,7 @@ export const App: React.FC = () => {
         recoverProductImagesFromQuotes();
 
         // Dispara o carregamento paralelo de todas as tabelas (ultra rápido, sem gargalos em cascata)
+        let quotesLoadError: unknown = null;
         const [
           remoteSettings,
           remoteMeta,
@@ -604,11 +605,18 @@ export const App: React.FC = () => {
           fetchRegisteredMetadataFromSupabase().catch(() => null),
           fetchPaymentMethodsFromSupabase().catch(() => null),
           fetchDirectPurchasesFromSupabase().catch(() => null),
-          fetchQuotesFromSupabase().catch(() => null),
+          fetchQuotesFromSupabase().catch((err) => {
+            quotesLoadError = err;
+            return null;
+          }),
           fetchProductsFromSupabase().catch(() => null),
           fetchClientCompaniesFromSupabase().catch(() => null),
           fetchAllAppSyncStateFromSupabase().catch(() => null)
         ]);
+
+        if (quotesLoadError) {
+          reportError('Falha ao Sincronizar Orçamentos da Nuvem', quotesLoadError, 'App - hydrateFromSupabase');
+        }
 
         if (remoteAppSyncState) {
           applyRemoteAppSyncState(remoteAppSyncState);

@@ -37,6 +37,7 @@ import { Quote } from '../types';
 import { normalizeSearchText } from '../utils/aiEmailParser';
 import { parseQuoteTimestamp, isSameDay } from '../utils/dateUtils';
 import { searchQuotesInSupabase } from '../services/supabase';
+import { reportError } from '../services/errorReporter';
 import { QuoteApprovalModal } from './QuoteApprovalModal';
 import { WhatsAppQuoteModal, WhatsAppMessageMode } from './WhatsAppQuoteModal';
 import { QuoteRecoveryModal } from './QuoteRecoveryModal';
@@ -266,7 +267,7 @@ const SentHistoryViewComponent: React.FC<SentHistoryViewProps> = ({
         setCloudFeedbackMsg(`Nenhuma cotação com "${termToSearch}" encontrada no Supabase.`);
       }
     } catch (err) {
-      console.warn('Erro ao consultar Supabase:', err);
+      reportError('Falha ao Consultar Histórico na Nuvem', err, `SentHistoryView - Busca: ${termToSearch}`);
       setCloudFeedbackMsg('Erro ao consultar banco na nuvem.');
     } finally {
       setIsSearchingCloud(false);

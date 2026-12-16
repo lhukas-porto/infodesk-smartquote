@@ -754,4 +754,13 @@ CREATE POLICY "Allow manage product_categories" ON product_categories FOR ALL US
 DROP POLICY IF EXISTS "Allow manage measurement_units" ON measurement_units;
 CREATE POLICY "Allow manage measurement_units" ON measurement_units FOR ALL USING (true) WITH CHECK (true);
 
+-- Permissões explícitas de acesso para roles anon e authenticated (necessário em projetos Supabase recentes)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+
 

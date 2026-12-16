@@ -508,14 +508,80 @@ export async function searchQuotesInSupabase(searchQuery: string): Promise<Quote
 
     const uniqueOrConditions = Array.from(new Set(orConditions)).slice(0, 25);
 
-    const { data: quotesData, error } = await supabase
-      .from('quotes')
-      .select('*')
-      .or(uniqueOrConditions.join(','))
-      .order('created_at', { ascending: false })
-      .limit(50);
+    const itemOrConditions: string[] = [
+      `name.ilike.%${clean}%`,
+      `part_number.ilike.%${clean}%`,
+      `description.ilike.%${clean}%`,
+      `supplier.ilike.%${clean}%`
+    ];
+    if (cleanNoSpaces.length >= 3 && cleanNoSpaces !== clean) {
+      itemOrConditions.push(`part_number.ilike.%${cleanNoSpaces}%`);
+    }
+    tokens.forEach(tok => {
+      itemOrConditions.push(`name.ilike.%${tok}%`);
+      itemOrConditions.push(`part_number.ilike.%${tok}%`);
+    });
+    const uniqueItemOrConditions = Array.from(new Set(itemOrConditions)).slice(0, 25);
 
-    if (error || !quotesData || quotesData.length === 0) {
+    const [
+      { data: headerQuotesData, error: headerError },
+      { data: matchedItemsData, error: itemsSearchError }
+    ] = await Promise.all([
+      supabase
+        .from('quotes')
+        .select('*')
+        .or(uniqueOrConditions.join(','))
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('quote_items')
+        .select('quote_id')
+        .or(uniqueItemOrConditions.join(','))
+        .limit(100)
+    ]);
+
+    if (headerError) {
+      throw headerError;
+    }
+    if (itemsSearchError) {
+      console.warn('[Supabase] Aviso ao buscar em quote_items:', itemsSearchError);
+    }
+
+    const quotesMap = new Map<string, any>();
+    (headerQuotesData || []).forEach((q: any) => {
+      if (q?.id) quotesMap.set(q.id, q);
+    });
+
+    const missingQuoteIds = Array.from(
+      new Set(
+        (matchedItemsData || [])
+          .map((it: any) => it?.quote_id)
+          .filter((qid: any) => typeof qid === 'string' && qid && !quotesMap.has(qid))
+      )
+    ).slice(0, 50);
+
+    if (missingQuoteIds.length > 0) {
+      const { data: extraQuotesData, error: extraErr } = await supabase
+        .from('quotes')
+        .select('*')
+        .in('id', missingQuoteIds)
+        .order('created_at', { ascending: false });
+      if (extraErr) {
+        console.warn('[Supabase] Aviso ao buscar cabeçalhos por itens:', extraErr);
+      } else {
+        (extraQuotesData || []).forEach((q: any) => {
+          if (q?.id) quotesMap.set(q.id, q);
+        });
+      }
+    }
+
+    const quotesData = Array.from(quotesMap.values()).sort((a: any, b: any) => {
+      const ta = a?.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b?.created_at ? new Date(b.created_at).getTime() : 0;
+      return tb - ta;
+    });
+
+    if (quotesData.length === 0) {
       return [];
     }
 
