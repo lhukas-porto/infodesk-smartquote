@@ -1626,7 +1626,7 @@ export function inferOfficialCategoryFromProduct(
     'starlink', 'furukawa', 'patch cord', 'patch panel', 'keystone', 'rj45', 'rj-45', 'bluetooth',
     'wi-fi', 'wifi', 'ethernet', 'fibra optica', 'telefone ip', 'lantronix', 'servidor de dispositivo',
     'switch', 'cabo de rede', 'cat5e', 'cat6', 'cat6a', 'repetidor wi-fi', 'smartphone', 'celular',
-    'iphone', 'moto g06', 'moto g17', 'galaxy a07', 'galaxy a17', 'redmi'
+    'iphone', 'moto g06', 'moto g17', 'galaxy a07', 'galaxy a17', 'galaxy a57', 'redmi'
   ])) {
     return 'Redes, Conectividade & Telefonia';
   }
@@ -1647,13 +1647,14 @@ export function inferOfficialCategoryFromProduct(
   // 3. Áudio, Vídeo & Apresentação
   if (hasAny([
     'hdmi', 'displayport', 'vga', 'dvi', 'webcam', 'microfone', 'headset', 'caixa de som',
-    'projetor', 'gimbal', 'softbox', 'ring light', 'mesa de som', 'amplificador', 'hollyland', 'roland'
+    'projetor', 'gimbal', 'softbox', 'ring light', 'mesa de som', 'amplificador', 'hollyland', 'roland',
+    'camera', 'mirrorless', 'sony zv-e10'
   ])) {
     return 'Áudio, Vídeo & Apresentação';
   }
 
   // 4. Monitores, Displays & TVs
-  if (hasAny(['monitor', 'smart tv', 'televisor', 'tela de projecao', 'antena hdtv', 'suporte de tv', 'painel led'])) {
+  if (hasAny(['monitor', 'smart tv', 'televisor', 'tela de projecao', 'antena hdtv', 'antena digital', 'suporte de tv', 'painel led'])) {
     return 'Monitores, Displays & TVs';
   }
 
@@ -1677,14 +1678,14 @@ export function inferOfficialCategoryFromProduct(
     'cumbuca', 'taca', 'tacas', 'xicara', 'xicaras', 'talher', 'talheres', 'garrafa termica',
     'chaleira', 'cafeteira', 'geladeira', 'frigobar', 'adega', 'cervejeira', 'cooktop',
     'microondas', 'micro-ondas', 'purificador', 'bebedouro', 'organizador de pia',
-    'porta guardanapo', 'jarra', 'copo', 'copos', 'prato', 'pratos', 'tigela',
+    'porta guardanapo', 'jarra', 'copo', 'copos', 'prato', 'pratos', 'tigela', 'bomboniere', 'cafe',
     'frigideira', 'panela', 'cacarola', 'wolff', 'nadir', 'germer', 'chuveiro'
   ])) {
     return 'Eletrodomésticos, Refrigeração & Copa';
   }
 
   // 8. Pet Shop & Veterinária (apenas palavras inteiras reais de pet/veterinária)
-  if (hasAny(['racao', 'racoes', 'royal canin', 'veterinario', 'veterinaria', 'caminha pet', 'coleira', 'petisco', 'cachorro', 'gato', 'gatos'])) {
+  if (hasAny(['racao', 'racoes', 'royal canin', 'veterinario', 'veterinaria', 'caminha pet', 'cama pet', 'coleira', 'petisco', 'cachorro', 'gato', 'gatos', 'caes'])) {
     return 'Pet Shop & Veterinária';
   }
 
@@ -1700,8 +1701,8 @@ export function inferOfficialCategoryFromProduct(
   // 10. Elétrica & Iluminação Tática
   if (hasAny([
     'abracadeira', 'hellerman', 'hellermanntyton', 'acionador de emergencia', 'alarme de incendio',
-    'eletroduto', 'disjuntor', 'cabo flexivel', 'corfio', 'caixa de luz', 'tomada', 'interruptor',
-    'lanterna tatica', 'lampada', 'haste de aterramento', 'conector cabo-haste', 'refletor', 'reator'
+    'eletroduto', 'disjuntor', 'cabo flexivel', 'cabo de cobre', 'corfio', 'caixa de luz', 'tomada', 'interruptor',
+    'lanterna tatica', 'lampada', 'haste de aterramento', 'conector cabo-haste', 'refletor', 'reator', 'capacitor'
   ])) {
     return 'Elétrica & Iluminação Tática';
   }
@@ -1709,7 +1710,8 @@ export function inferOfficialCategoryFromProduct(
   // 11. Construção, Acabamento & Marcenaria
   if (hasAny([
     'cimento', 'areia', 'massa pva', 'massa acrilica', 'tinta parede', 'gesso', 'piso vinilico',
-    'rodape', 'mdf', 'parafuso', 'parafusos', 'bucha', 'buchas', 'fechadura', 'dobradica', 'rejunte'
+    'rodape', 'mdf', 'parafuso', 'parafusos', 'bucha', 'buchas', 'fechadura', 'dobradica', 'rejunte',
+    'cadeado', 'cantoneira', 'adesivo instantaneo', 'tek bond'
   ])) {
     return 'Construção, Acabamento & Marcenaria';
   }
@@ -1717,7 +1719,8 @@ export function inferOfficialCategoryFromProduct(
   // 12. Ferramentas & Instrumentos de Medição
   if (hasAny([
     'alicate', 'chave combinada', 'chave de fenda', 'serra', 'parafusadeira', 'furadeira',
-    'trena', 'termometro', 'paquimetro', 'multimetro', 'carrinho de transporte', 'calibracao rbc', 'escada'
+    'trena', 'termometro', 'paquimetro', 'multimetro', 'carrinho de transporte', 'calibracao rbc', 'escada',
+    'bolsa ferramentas', 'vonder'
   ])) {
     return 'Ferramentas & Instrumentos de Medição';
   }
@@ -1725,7 +1728,7 @@ export function inferOfficialCategoryFromProduct(
   // 13. Equipamentos & Insumos Industriais
   if (hasAny([
     'nordson', 'seringa industrial', 'agulha dosadora', 'ponta dosadora', 'lente de laser',
-    'laser co2', 'filamento 3d', 'valvula', 'manometro', 'compressor'
+    'laser co2', 'filamento 3d', 'valvula', 'manometro', 'compressor', 'alcool isopropilico', 'alca de drigalski'
   ])) {
     return 'Equipamentos & Insumos Industriais';
   }
@@ -1733,7 +1736,7 @@ export function inferOfficialCategoryFromProduct(
   // 14. Papelaria, Artes & Material de Escritório
   if (hasAny([
     'caneta', 'lapis', 'caderno', 'giz', 'tinta artistica', 'tela de pintura', 'pincel',
-    'prancheta', 'binder', 'clipe', 'clipes', 'grampeador', 'pasta catalogo', 'livro'
+    'prancheta', 'binder', 'clipe', 'clipes', 'grampeador', 'pasta catalogo', 'livro', 'ima fixador', 'cadeira'
   ])) {
     return 'Papelaria, Artes & Material de Escritório';
   }
@@ -1746,10 +1749,10 @@ export function inferOfficialCategoryFromProduct(
     }
   }
 
-  // Se a IA ou o cadastro já definiu uma das 15 categorias oficiais (e não houve conflito acima), preserva
+  // Se a IA ou o cadastro já definiu uma das 15 categorias oficiais (exceto Pet Shop sem evidência acima), preserva
   if (currentCategory) {
     const normCurrent = normalizeToOfficialCategory(currentCategory);
-    if (normCurrent && normCurrent !== 'Diversos & Sazonais') {
+    if (normCurrent && normCurrent !== 'Diversos & Sazonais' && normCurrent !== 'Pet Shop & Veterinária') {
       return normCurrent as OfficialCategory;
     }
   }
@@ -1781,7 +1784,7 @@ export function getCategoryFromNcm(ncmCode: string | undefined, fallbackCategory
   }
 
   // 4. Papelaria, Artes & Material de Escritório
-  if (pos === '4820' || cap === '48' || cap === '49' || pos === '9608' || pos === '9609' || cap === '96') {
+  if (pos === '4820' || cap === '48' || cap === '49' || pos === '9608' || pos === '9609' || cap === '96' || pos === '9401' || pos === '9403') {
     return 'Papelaria, Artes & Material de Escritório';
   }
 
@@ -1791,7 +1794,7 @@ export function getCategoryFromNcm(ncmCode: string | undefined, fallbackCategory
   }
 
   // 6. Monitores, Displays & TVs
-  if (pos === '8528') {
+  if (pos === '8528' || pos === '8529') {
     return 'Monitores, Displays & TVs';
   }
 
@@ -1816,17 +1819,17 @@ export function getCategoryFromNcm(ncmCode: string | undefined, fallbackCategory
   }
 
   // 11. Elétrica & Iluminação Tática
-  if (pos === '8535' || pos === '8536' || pos === '8537' || pos === '8544' || pos === '8513' || pos === '9405') {
+  if (pos === '8535' || pos === '8536' || pos === '8537' || pos === '8544' || pos === '8513' || pos === '9405' || pos === '7408' || pos === '8532') {
     return 'Elétrica & Iluminação Tática';
   }
 
   // 12. Eletrodomésticos, Refrigeração & Copa
-  if (pos === '8418' || pos === '8415' || pos === '8414' || pos === '8421' || pos === '8422' || pos === '8450' || pos === '8516' || pos === '3924') {
+  if (pos === '8418' || pos === '8415' || pos === '8414' || pos === '8421' || pos === '8422' || pos === '8450' || pos === '8516' || pos === '3924' || pos === '7013') {
     return 'Eletrodomésticos, Refrigeração & Copa';
   }
 
   // 13. Construção, Acabamento & Marcenaria
-  if (cap === '25' || cap === '68' || cap === '69' || cap === '32' || cap === '44' || pos === '7318' || cap === '73' || cap === '76') {
+  if (cap === '25' || cap === '68' || cap === '69' || cap === '32' || cap === '44' || pos === '3506' || pos === '8301' || pos === '7318' || cap === '73' || cap === '76') {
     return 'Construção, Acabamento & Marcenaria';
   }
 
@@ -1836,7 +1839,7 @@ export function getCategoryFromNcm(ncmCode: string | undefined, fallbackCategory
   }
 
   // 15. Equipamentos & Insumos Industriais
-  if (pos === '8481' || pos === '8413' || cap === '84' || cap === '39' || cap === '40') {
+  if (pos === '8481' || pos === '8413' || pos === '7017' || cap === '29' || cap === '84' || cap === '39' || cap === '40') {
     return 'Equipamentos & Insumos Industriais';
   }
 
