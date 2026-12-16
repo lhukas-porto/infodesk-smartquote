@@ -37,6 +37,7 @@ import { Product, QuoteItem, Quote } from '../types';
 import {
   cleanAlphanumericCode,
   cleanNcmCode,
+  validateAndSanitizeNcm,
   applyTextCase,
   WordCaseStyle,
   buildCompleteProductDescription,
@@ -1240,7 +1241,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         id: `prod-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
         sku: newSku,
         partNumber: realPn,
-        ncm: cleanNcmCode(prod.ncm || ''),
+        ncm: validateAndSanitizeNcm(prod.ncm, prod.standardizedName, fullDesc || prod.description, prod.category),
         name: prod.standardizedName,
         description: fullDesc || prod.description || '',
         category: inferOfficialCategoryFromProduct(prod.standardizedName, fullDesc || prod.description, prod.ncm, prod.category),

@@ -1331,6 +1331,55 @@ export function cleanNcmCode(ncm: string | undefined): string {
   return digits.length > 0 ? digits.slice(0, 8) : '';
 }
 
+/**
+ * Valida se o NCM retornado pela IA/busca tem 8 dígitos válidos e é coerente com o produto.
+ * Se não conseguir confirmar ou houver conflito fiscal óbvio (ex: 8471 em utensílio de copa), retorna '' (em branco).
+ */
+export function validateAndSanitizeNcm(
+  ncm: string | undefined,
+  productName?: string,
+  description?: string,
+  category?: string
+): string {
+  const digits = cleanNcmCode(ncm);
+  if (digits.length !== 8) return '';
+  if (/^(\d)\1{7}$/.test(digits) || digits === '12345678' || digits === '87654321') return '';
+
+  if (!productName && !category) return digits;
+
+  const expectedCat = inferOfficialCategoryFromProduct(productName || '', description, undefined, category);
+  const ncmCat = getCategoryFromNcm(digits);
+
+  // Bloqueia NCM de Informática (8471*) em produtos que claramente NÃO são Informática/Redes/Impressão
+  if (
+    digits.startsWith('8471') &&
+    expectedCat !== 'Informática, Hardware & Periféricos' &&
+    expectedCat !== 'Redes, Conectividade & Telefonia' &&
+    expectedCat !== 'Impressão & Automação Comercial' &&
+    expectedCat !== 'Diversos & Sazonais'
+  ) {
+    return '';
+  }
+
+  // Bloqueia NCM de Ração Animal (2309*) em produtos que NÃO são Pet Shop
+  if (digits.startsWith('2309') && expectedCat !== 'Pet Shop & Veterinária' && expectedCat !== 'Diversos & Sazonais') {
+    return '';
+  }
+
+  // Bloqueia NCM de Alimentos/Bebidas (cap 09,17,18,19,21,22) em eletrônicos/ferramentas/TI/elétrica
+  const cap = digits.slice(0, 2);
+  if (['09', '17', '18', '19', '21', '22'].includes(cap) && expectedCat !== 'Eletrodomésticos, Refrigeração & Copa' && expectedCat !== 'Diversos & Sazonais') {
+    return '';
+  }
+
+  // Se o produto é claramente Pet Shop, bloqueia NCM de eletrônicos (84/85)
+  if (expectedCat === 'Pet Shop & Veterinária' && (cap === '84' || cap === '85') && ncmCat !== 'Pet Shop & Veterinária') {
+    return '';
+  }
+
+  return digits;
+}
+
 export const OFFICIAL_CATEGORIES = [
   'Informática, Hardware & Periféricos',
   'Redes, Conectividade & Telefonia',
