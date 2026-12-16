@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { ProductEditModal } from './ProductEditModal';
 import {
   Search,
   Sparkles,
@@ -44,11 +45,12 @@ import {
   normalizeSearchText,
   normalizeToOfficialCategory,
   inferOfficialCategoryFromProduct,
+  OFFICIAL_CATEGORIES,
   resolveProductModelAndPartNumber,
   sanitizeSupplierName,
   calculateCommercialUnitPrice
 } from '../utils/aiEmailParser';
-import { getSettings, getQuotes } from '../utils/storage';
+import { getSettings, getQuotes, getRegisteredUnits } from '../utils/storage';
 import {
   DiscoveredProduct,
   ScannedPriceResult,
@@ -652,6 +654,11 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
 
   // Modal de Importação Universal de Planilha
   const [isUniversalImportOpen, setIsUniversalImportOpen] = useState(false);
+  const [pendingCategoryConfirmProd, setPendingCategoryConfirmProd] = useState<{
+    prod: Product;
+    discoveredId: string;
+    isDuplicate: boolean;
+  } | null>(null);
 
   // Monitora se qualquer processo de identificação ou varredura está ativo
   const isScanningActive = isDiscoveringPhase1 || isScanningBatch || isOcrProcessing;
@@ -1245,6 +1252,16 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         sourceUrl: prod.sourceUrl || directInfo.url,
         imageUrl: chosenImage
       };
+      if (newProd.category === 'Diversos & Sazonais') {
+        setCatalogConflictItem(null);
+        setPendingCategoryConfirmProd({
+          prod: newProd,
+          discoveredId: prod.id,
+          isDuplicate
+        });
+        return;
+      }
+
       onSaveToCatalog(newProd);
       setCatalogConflictItem(null);
       setSavedInSessionIds(prev => new Set(prev).add(prod.id));
@@ -3553,6 +3570,30 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
           isOpen={isUniversalImportOpen}
           onClose={() => setIsUniversalImportOpen(false)}
           onImportItems={handleImportSpreadsheetItems}
+        />
+      )}
+
+      {/* MODAL PARA CONFIRMAR / CORRIGIR CATEGORIA QUANDO NÃO IDENTIFICADA AUTOMATICAMENTE */}
+      {pendingCategoryConfirmProd && (
+        <ProductEditModal
+          isOpen={true}
+          onClose={() => setPendingCategoryConfirmProd(null)}
+          product={pendingCategoryConfirmProd.prod}
+          products={products}
+          availableUnits={getRegisteredUnits()}
+          availableCategories={[...OFFICIAL_CATEGORIES]}
+          title="Confirmar Departamento do Produto"
+          subtitle="A leitura automática não teve certeza do departamento ideal. Escolha a categoria correta abaixo para cadastrar no catálogo."
+          onSave={(finalProd) => {
+            onSaveToCatalog(finalProd);
+            setSavedInSessionIds(prev => new Set(prev).add(pendingCategoryConfirmProd.discoveredId));
+            showToast(
+              pendingCategoryConfirmProd.isDuplicate
+                ? `Novo registro cadastrado no catálogo${finalProd.sku ? ` com código ${finalProd.sku}` : ''}!`
+                : `Produto salvo em "${finalProd.category}"!`
+            );
+            setPendingCategoryConfirmProd(null);
+          }}
         />
       )}
     </div>

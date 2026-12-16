@@ -1715,7 +1715,10 @@ export function inferOfficialCategoryFromProduct(
   if (hasAny([
     'ssd', 'pendrive', 'pen drive', 'teclado', 'mouse', 'tablet', 'galaxy tab', 'notebook',
     'computador', 'desktop', 'processador', 'memoria ram', 'placa mae', 'placa de video',
-    'pelicula', 'capa para tablet', 'suporte para notebook', 'hub usb', 'hd externo', 'nvme'
+    'pelicula', 'capa para tablet', 'suporte para notebook', 'suporte notebook', 'hub usb',
+    'hd externo', 'nvme', 'dock station', 'docking', 'gabinete', 'cooler', 'water cooler',
+    'fonte atx', 'mini pc', 'workstation', 'cabo usb', 'adaptador usb', 'usb-c', 'type-c',
+    'ddr4', 'ddr5', 'leitor de cartao', 'suporte articulado', 'pad mouse', 'mousepad'
   ])) {
     return 'Informática, Hardware & Periféricos';
   }
@@ -1728,10 +1731,10 @@ export function inferOfficialCategoryFromProduct(
     }
   }
 
-  // Se já tinha categoria oficial válida e não era o fallback genérico errado "Informática", preserva
+  // Se a IA ou o cadastro já definiu uma das 15 categorias oficiais (e não houve conflito acima), preserva
   if (currentCategory) {
     const normCurrent = normalizeToOfficialCategory(currentCategory);
-    if (normCurrent !== 'Informática, Hardware & Periféricos' && normCurrent !== 'Diversos & Sazonais') {
+    if (normCurrent && normCurrent !== 'Diversos & Sazonais') {
       return normCurrent as OfficialCategory;
     }
   }
