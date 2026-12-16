@@ -1331,25 +1331,6 @@ export function cleanNcmCode(ncm: string | undefined): string {
   return digits.length > 0 ? digits.slice(0, 8) : '';
 }
 
-/**
- * Valida código de barras EAN-13 utilizando o algoritmo oficial Módulo 10.
- */
-export function isValidEan13(ean: string | undefined): boolean {
-  if (!ean) return false;
-  const digits = ean.replace(/\D/g, '');
-  if (digits.length !== 13) return false;
-
-  let sum = 0;
-  for (let i = 0; i < 12; i++) {
-    const digit = parseInt(digits[i], 10);
-    sum += i % 2 === 0 ? digit : digit * 3;
-  }
-
-  const remainder = sum % 10;
-  const checkDigit = remainder === 0 ? 0 : 10 - remainder;
-  return checkDigit === parseInt(digits[12], 10);
-}
-
 export const OFFICIAL_CATEGORIES = [
   'Informática, Hardware & Periféricos',
   'Redes, Conectividade & Telefonia',

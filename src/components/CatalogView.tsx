@@ -136,11 +136,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       }
 
       if (currentList.length > 0) {
+        const prevImgById = new Map(currentList.map(p => [p.id, p.imageUrl || '']));
         const { updatedProducts, updatedCount } = syncCatalogProductImagesFromQuotes(currentList, quotes);
         if (updatedCount > 0) {
+          const changedProducts = updatedProducts.filter(p => p.imageUrl && p.imageUrl !== prevImgById.get(p.id));
           setProducts(updatedProducts);
           saveProducts(updatedProducts);
-          syncBatchProductsToSupabase(updatedProducts.filter(p => p.imageUrl)).catch(() => {});
+          if (changedProducts.length > 0) {
+            syncBatchProductsToSupabase(changedProducts).catch((err) => {
+              reportError('Falha ao Sincronizar Fotos Resgatadas no Supabase', err, 'CatalogView - syncCatalogProductImagesFromQuotes');
+            });
+          }
           setImportStatus(`✨ ${updatedCount} foto(s) resgatada(s) de orçamentos anteriores!`);
           setTimeout(() => setImportStatus(null), 4000);
         }
@@ -476,7 +482,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
   const handleExecuteExportXls = async () => {
     if (exportCandidateProducts.length === 0) {
-      alert('Nenhum produto encontrado para exportação com os critérios selecionados.');
+      setImportStatus('⚠️ Nenhum produto encontrado para exportação com os critérios selecionados.');
+      setTimeout(() => setImportStatus(null), 4000);
       return;
     }
 
@@ -499,7 +506,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     } catch (err: any) {
       console.error('Erro ao exportar produtos para Conta Azul:', err);
       reportError('Falha ao exportar produtos para Conta Azul', err, 'CatalogView - handleExportContaAzul');
-      alert('Erro ao exportar produtos: ' + (err.message || 'Erro desconhecido'));
     } finally {
       setIsExportingContaAzul(false);
     }

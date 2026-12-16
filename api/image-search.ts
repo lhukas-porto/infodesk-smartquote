@@ -156,10 +156,9 @@ async function fetchSerpApiImages(q: string, apiKey: string, maxResults = 10): P
  * Com timeout de segurança curto para nunca travar a requisição serverless
  */
 async function fetchDuckDuckGoImages(q: string, maxResults = 10): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-
     const tokenRes = await fetch(
       `https://duckduckgo.com/?q=${encodeURIComponent(q)}&iax=images&ia=images`,
       {
@@ -178,7 +177,6 @@ async function fetchDuckDuckGoImages(q: string, maxResults = 10): Promise<string
     const html = await tokenRes.text();
     const vqdMatch = html.match(/vqd=['"]?([^'"&\s]+)/i);
     if (!vqdMatch) {
-      clearTimeout(timer);
       return [];
     }
 
@@ -197,7 +195,6 @@ async function fetchDuckDuckGoImages(q: string, maxResults = 10): Promise<string
         }
       }
     );
-    clearTimeout(timer);
 
     if (!imgRes.ok) return [];
 
@@ -227,6 +224,8 @@ async function fetchDuckDuckGoImages(q: string, maxResults = 10): Promise<string
   } catch (err: any) {
     console.warn('[DDG Fallback Error]:', err?.message);
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 

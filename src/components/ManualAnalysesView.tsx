@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { reportError } from '../services/errorReporter';
 import {
   Inbox,
   Camera,
@@ -37,6 +38,12 @@ export const ManualAnalysesView: React.FC<ManualAnalysesViewProps> = ({
   onUpdateAnalysis
 }) => {
   const [selected, setSelected] = useState<IncomingEmail | null>(analyses[0] || null);
+
+  useEffect(() => {
+    if ((!selected || !analyses.some(a => a.id === selected.id)) && analyses.length > 0) {
+      setSelected(analyses[0]);
+    }
+  }, [analyses, selected]);
   const [filterText, setFilterText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -128,7 +135,7 @@ export const ManualAnalysesView: React.FC<ManualAnalysesViewProps> = ({
         setTimeout(() => setExtractFeedback(null), 7000);
       }
     } catch (err) {
-      console.error('[ManualAnalysesView] Erro na extração:', err);
+      reportError('Falha ao Processar Imagem na Análise Manual', err, 'ManualAnalysesView - handleExtract');
       setExtractFeedback('❌ Erro ao processar a imagem. Tente novamente.');
       setTimeout(() => setExtractFeedback(null), 5000);
     } finally {

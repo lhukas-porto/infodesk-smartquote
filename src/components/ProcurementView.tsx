@@ -261,13 +261,17 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
   }, [zoomedImage]);
 
   // Unidades e Clientes Cadastrados para Seleção
-  const registeredUnits = useMemo(() => getRegisteredUnits(), []);
-  const registeredClients = useMemo(() => getClientCompanies(), []);
+  const [registeredUnits, setRegisteredUnits] = useState<string[]>(() => getRegisteredUnits());
+  const [registeredClients, setRegisteredClients] = useState(() => getClientCompanies());
 
   // Sincroniza Formas de Pagamento, Compras Diretas e Imagens se alteradas
   useEffect(() => {
     const handleMetaChanged = () => {
       setPaymentMethodsList(getRegisteredPaymentMethods());
+      setRegisteredUnits(getRegisteredUnits());
+    };
+    const handleCompaniesChanged = () => {
+      setRegisteredClients(getClientCompanies());
     };
     const handleDirectPurchasesChanged = () => {
       setDirectPurchases(getDirectPurchases());
@@ -287,6 +291,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     };
 
     window.addEventListener('infodesk_metadata_changed', handleMetaChanged);
+    window.addEventListener('infodesk_companies_changed', handleCompaniesChanged);
     window.addEventListener('infodesk_direct_purchases_changed', handleDirectPurchasesChanged);
     window.addEventListener('infodesk_procurement_splits_changed', handleSplitsChanged);
     window.addEventListener('infodesk_procurement_purchases_changed', handlePurchasesChanged);
@@ -330,6 +335,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
 
     return () => {
       window.removeEventListener('infodesk_metadata_changed', handleMetaChanged);
+      window.removeEventListener('infodesk_companies_changed', handleCompaniesChanged);
       window.removeEventListener('infodesk_direct_purchases_changed', handleDirectPurchasesChanged);
       window.removeEventListener('infodesk_procurement_splits_changed', handleSplitsChanged);
       window.removeEventListener('infodesk_procurement_purchases_changed', handlePurchasesChanged);

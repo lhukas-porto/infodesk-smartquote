@@ -1,5 +1,5 @@
 import { ClientCompany, ClientContact, CompanySettings, IncomingEmail, Product, Quote, QuoteItem, QuoteKit } from '../types';
-import { defaultCompanySettings, initialClientCompanies, initialEmails, initialProducts, initialSentQuotes } from './mockData';
+import { defaultCompanySettings, initialClientCompanies, initialEmails } from './mockData';
 import { normalizeSearchText, normalizeToOfficialCategory } from './aiEmailParser';
 import { sanitizeToUuid, generateUuid } from './uuidUtils';
 import { reportError } from '../services/errorReporter';
@@ -403,14 +403,6 @@ export const getCurrentDraftQuote = (): Quote | null => {
     console.error('Erro ao recuperar rascunho de cotação:', e);
   }
   return null;
-};
-
-let draftSyncTimer: any = null;
-export const syncDraftQuoteDebounced = (_quote: Quote): void => {
-  if (draftSyncTimer) clearTimeout(draftSyncTimer);
-  // DESATIVADO: Nunca sincronizar rascunhos temporários de digitação para o Supabase!
-  // O Supabase armazena exclusivamente cotações que o usuário explicitamente salvou (handleSaveQuote, handleSaveAsNewQuote, handleSendQuote, handleDuplicateQuote).
-  // O rascunho de tela fica restrito ao localStorage para recuperação instantânea contra F5/queda de conexão.
 };
 
 export const saveCurrentDraftQuote = (quote: Quote | null): void => {
@@ -1097,6 +1089,9 @@ export const saveProducts = (products: Product[]): void => {
           localStorage.setItem(PRODUCTS_KEY, JSON.stringify(allProductsCompact));
         } catch (errFinal) {
           console.error('[Storage] Falha ao persistir produtos no localStorage. Dados preservados em memória/Supabase:', errFinal);
+          if (typeof window !== 'undefined') {
+            reportError('Armazenamento local cheio ao salvar catálogo', errFinal, 'storage - saveProducts');
+          }
         }
       }
     }
@@ -1239,8 +1234,6 @@ export const saveEmails = (emails: IncomingEmail[], syncToCloud: boolean = true)
 export const getQuotes = (): Quote[] => {
   if (typeof localStorage === 'undefined') return [];
   try {
-    unblockQuoteCode('SC 006342');
-    unblockQuoteCode('006342');
     const saved = localStorage.getItem(QUOTES_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
@@ -1399,6 +1392,9 @@ export const saveQuotes = (quotes: Quote[]): void => {
           localStorage.setItem(QUOTES_KEY, JSON.stringify(lightweightQuotes));
         } catch (finalErr) {
           console.error('Falha crítica ao persistir propostas no localStorage:', finalErr);
+          if (typeof window !== 'undefined') {
+            reportError('Armazenamento local cheio ao salvar propostas', finalErr, 'storage - saveQuotes');
+          }
         }
       }
     }

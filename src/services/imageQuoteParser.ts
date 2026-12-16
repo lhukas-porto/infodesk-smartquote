@@ -1,4 +1,3 @@
-import Tesseract from 'tesseract.js';
 import { 
   extractFullCompanyName, 
   extractDeliveryLocation, 
@@ -577,6 +576,7 @@ export async function extractDataFromQuotationImage(
     const processedUrl = await preprocessImageForOcr(imageSource);
     onProgress?.(35, 'Iniciando reconhecimento de texto e tabelas (OCR)...');
 
+    const { default: Tesseract } = await import('tesseract.js');
     const result = await Tesseract.recognize(processedUrl, 'por+eng', {
       logger: m => {
         if (m.status === 'recognizing text' && m.progress) {

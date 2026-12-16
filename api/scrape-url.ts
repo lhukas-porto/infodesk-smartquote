@@ -248,12 +248,37 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = (req.headers?.origin as string) || '';
+  const isAllowedOrigin =
+    !origin ||
+    origin.startsWith('http://localhost:') ||
+    origin.startsWith('http://127.0.0.1:') ||
+    origin === 'https://infodesk-smartquote.vercel.app' ||
+    (/^https:\/\/infodesk-smartquote[a-z0-9-]*\.vercel\.app$/.test(origin));
+
+  res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin ? (origin || '*') : 'null');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
+  }
+
+  if (!isAllowedOrigin && origin) {
+    return res.status(403).json({ success: false, error: 'Acesso negado: origem não autorizada.' });
+  }
+
+  // Rate limiter simples em memória (60 req/min por IP)
+  const clientIp = (req.headers?.['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
+  const nowRate = Date.now();
+  const rateStore: Map<string, { count: number; resetAt: number }> = (globalThis as any).__scrapeUrlRateMap || ((globalThis as any).__scrapeUrlRateMap = new Map());
+  const rec = rateStore.get(clientIp);
+  if (!rec || nowRate > rec.resetAt) {
+    rateStore.set(clientIp, { count: 1, resetAt: nowRate + 60000 });
+  } else if (rec.count >= 60) {
+    return res.status(429).json({ success: false, error: 'Limite de requisições excedido. Tente novamente em instantes.' });
+  } else {
+    rec.count++;
   }
 
   let targetUrl = '';
@@ -307,7 +332,6 @@ export default async function handler(req: any, res: any) {
         if (!location) break;
         const nextUrl = new URL(location, currentUrl).toString();
         if (!(await isSafeExternalUrl(nextUrl))) {
-          clearTimeout(timeout);
           return res.status(400).json({ success: false, error: 'Redirecionamento para endereço não autorizado (SSRF bloqueado).' });
         }
         currentUrl = nextUrl;
@@ -317,11 +341,8 @@ export default async function handler(req: any, res: any) {
     }
 
     if (!response) {
-      clearTimeout(timeout);
       return res.status(502).json({ success: false, error: 'Sem resposta do servidor de destino.' });
     }
-
-    clearTimeout(timeout);
 
     if (!response.ok) {
       return res.status(200).json({

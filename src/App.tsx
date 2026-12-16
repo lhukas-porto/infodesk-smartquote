@@ -1,9 +1,7 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { Navbar } from './components/Navbar';
-import { InboxView } from './components/InboxView';
 import { QuoteBuilder } from './components/QuoteBuilder';
-import { QuotePreview } from './components/QuotePreview';
 import { EmailSendModal } from './components/EmailSendModal';
 import { SettingsModal } from './components/SettingsModal';
 import { GlobalCommandBarModal } from './components/GlobalCommandBarModal';
@@ -18,6 +16,8 @@ import { lazyWithRetry, startAutoVersionWatcher } from './utils/lazyWithRetry';
 
 // Code-Splitting dinâmico com lazyWithRetry para tolerância contra atualizações de versão (deploys)
 const CatalogView = lazyWithRetry(() => import('./components/CatalogView').then(m => ({ default: m.CatalogView })));
+const InboxView = lazyWithRetry(() => import('./components/InboxView').then(m => ({ default: m.InboxView })));
+const QuotePreview = lazyWithRetry(() => import('./components/QuotePreview').then(m => ({ default: m.QuotePreview })));
 const SentHistoryView = lazyWithRetry(() => import('./components/SentHistoryView').then(m => ({ default: m.SentHistoryView })));
 const PriceScannerView = lazyWithRetry(() => import('./components/PriceScannerView').then(m => ({ default: m.PriceScannerView })));
 const ClientManagementView = lazyWithRetry(() => import('./components/ClientManagementView').then(m => ({ default: m.ClientManagementView })));
@@ -3849,9 +3849,23 @@ export const App: React.FC = () => {
     if (!authenticatedUserEmail || !isSupabaseConfigured) return;
 
     let lastAuthoritativeRefreshMs = 0;
+    let pendingRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshQuotesAuthoritative = async () => {
       const now = Date.now();
-      if (now - lastAuthoritativeRefreshMs < 20000) return;
+      const elapsed = now - lastAuthoritativeRefreshMs;
+      if (elapsed < 20000) {
+        if (!pendingRefreshTimer) {
+          pendingRefreshTimer = setTimeout(() => {
+            pendingRefreshTimer = null;
+            refreshQuotesAuthoritative();
+          }, 20000 - elapsed + 100);
+        }
+        return;
+      }
+      if (pendingRefreshTimer) {
+        clearTimeout(pendingRefreshTimer);
+        pendingRefreshTimer = null;
+      }
       lastAuthoritativeRefreshMs = now;
       try {
         const remoteQuotes = await fetchQuotesFromSupabase();
@@ -3882,11 +3896,26 @@ export const App: React.FC = () => {
           saveQuotes(nextList);
           return nextList;
         });
-      } catch { /* ignore */ }
+      } catch (err) {
+        console.warn('[Realtime] Falha ao atualizar orçamentos:', err);
+      }
     };
 
     const unsubscribe = subscribeToRealtimeSync({
       onQuotesChanged: refreshQuotesAuthoritative,
+      onDirectPurchasesChanged: async () => {
+        try {
+          const remoteDirect = await fetchDirectPurchasesFromSupabase();
+          if (remoteDirect) {
+            const deletedIds = getDeletedDirectPurchaseIds();
+            const filtered = remoteDirect.filter(i => !deletedIds.has(i.id) && !deletedIds.has(i.itemId || ''));
+            saveDirectPurchases(filtered, false);
+            window.dispatchEvent(new CustomEvent('infodesk_direct_purchases_changed'));
+          }
+        } catch (err) {
+          console.warn('[Realtime] Falha ao atualizar compras diretas:', err);
+        }
+      },
       onProductsChanged: async () => {
         try {
           const remoteProds = await fetchProductsFromSupabase();
@@ -3897,7 +3926,9 @@ export const App: React.FC = () => {
               return merged;
             });
           }
-        } catch { /* ignore */ }
+        } catch (err) {
+          console.warn('[Realtime] Falha ao atualizar produtos:', err);
+        }
       },
       onSettingsChanged: async () => {
         try {
@@ -3906,7 +3937,9 @@ export const App: React.FC = () => {
             setSettings(remoteSet);
             saveSettings(remoteSet, false);
           }
-        } catch { /* ignore */ }
+        } catch (err) {
+          console.warn('[Realtime] Falha ao atualizar configurações:', err);
+        }
       },
       onCompaniesChanged: async () => {
         try {
@@ -3915,7 +3948,9 @@ export const App: React.FC = () => {
             setClientCompanies(remoteComps);
             saveClientCompanies(remoteComps);
           }
-        } catch { /* ignore */ }
+        } catch (err) {
+          console.warn('[Realtime] Falha ao atualizar empresas:', err);
+        }
       },
       onAppSyncChanged: async () => {
         try {
@@ -3932,7 +3967,9 @@ export const App: React.FC = () => {
               });
             }
           }
-        } catch { /* ignore */ }
+        } catch (err) {
+          console.warn('[Realtime] Falha ao atualizar app_sync_state:', err);
+        }
       }
     });
 
@@ -3944,6 +3981,7 @@ export const App: React.FC = () => {
     }, 300000);
 
     return () => {
+      if (pendingRefreshTimer) clearTimeout(pendingRefreshTimer);
       unsubscribe();
       clearInterval(intervalId);
     };
@@ -4066,9 +4104,6 @@ export const App: React.FC = () => {
           openSettings={handleOpenSettings}
           authenticatedUserEmail={authenticatedUserEmail}
           onLogout={handleLogout}
-          openWebSearch={handleOpenWebSearchFromNav}
-          isScannerOpen={isScannerOpen}
-          openClientsModal={handleOpenClientsTab}
           settings={settings}
           onNewQuote={handleNewQuote}
           analysesCount={manualAnalyses.length}

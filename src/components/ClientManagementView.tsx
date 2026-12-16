@@ -117,8 +117,9 @@ const CompanyLogoBadge: React.FC<{
     <div
       onClick={onClick}
       title={title || (onClick ? 'Clique para adicionar o ícone da empresa' : undefined)}
-      className={`${sizeClasses} rounded-full border border-slate-200/90 bg-white flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ${interactiveClasses} ${className}`}
+      className={`${sizeClasses} rounded-full border border-slate-200/90 ${avatarColor} text-white font-bold flex items-center justify-center shrink-0 shadow-2xs overflow-hidden ${interactiveClasses} ${className}`}
     >
+      <span>{initials}</span>
       {onClick && (
         <div className="absolute inset-0 bg-slate-900/45 opacity-0 group-hover/logo:opacity-100 transition flex items-center justify-center">
           <Camera className={`${size === 'xs' ? 'w-3 h-3' : 'w-4 h-4'} text-white drop-shadow-sm`} />
@@ -175,6 +176,12 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
 }) => {
   const [searchFilter, setSearchFilter] = useState('');
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => companies[0]?.id || '');
+
+  React.useEffect(() => {
+    if ((!selectedCompanyId || !companies.some(c => c.id === selectedCompanyId)) && companies.length > 0) {
+      setSelectedCompanyId(companies[0].id);
+    }
+  }, [companies, selectedCompanyId]);
   const [isEditingCompany, setIsEditingCompany] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 

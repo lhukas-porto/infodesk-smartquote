@@ -219,11 +219,3 @@ export function openWhatsAppWithMessage(message: string, customPhone?: string): 
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
-
-/**
- * Abre o WhatsApp Web ou Desktop com a proposta completa
- */
-export function openWhatsAppWithQuote(quote: Quote, settings?: CompanySettings, customPhone?: string): void {
-  const message = buildWhatsAppQuoteMessage(quote, settings);
-  openWhatsAppWithMessage(message, customPhone || quote.clientPhone);
-}

@@ -200,6 +200,18 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Método não permitido. Utilize GET.' });
   }
 
+  const clientIp = (req.headers?.['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
+  const nowRate = Date.now();
+  const rateStore: Map<string, { count: number; resetAt: number }> = (globalThis as any).__imgProxyRateMap || ((globalThis as any).__imgProxyRateMap = new Map());
+  const rec = rateStore.get(clientIp);
+  if (!rec || nowRate > rec.resetAt) {
+    rateStore.set(clientIp, { count: 1, resetAt: nowRate + 60000 });
+  } else if (rec.count >= 120) {
+    return res.status(429).json({ success: false, error: 'Limite de requisições excedido.' });
+  } else {
+    rec.count++;
+  }
+
   try {
     const rawUrl = (req.query?.url as string) || '';
     if (!rawUrl || typeof rawUrl !== 'string') {
@@ -278,7 +290,19 @@ export default async function handler(req: any, res: any) {
       return res.status(413).json({ success: false, error: 'A imagem solicitada excede o limite máximo permitido de 12MB.' });
     }
 
-    const arrayBuffer = await finalResponse.arrayBuffer();
+    const bodyController = new AbortController();
+    const bodyTimer = setTimeout(() => bodyController.abort(), 10000);
+    let arrayBuffer: ArrayBuffer;
+    try {
+      arrayBuffer = await Promise.race([
+        finalResponse.arrayBuffer(),
+        new Promise<never>((_, reject) => {
+          bodyController.signal.addEventListener('abort', () => reject(new Error('Timeout ao baixar imagem')));
+        })
+      ]);
+    } finally {
+      clearTimeout(bodyTimer);
+    }
     if (arrayBuffer.byteLength > 12 * 1024 * 1024) {
       return res.status(413).json({ success: false, error: 'A imagem solicitada excede o limite máximo permitido de 12MB.' });
     }

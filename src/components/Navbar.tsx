@@ -26,12 +26,9 @@ interface NavbarProps {
   setActiveTab: (tab: 'inbox' | 'builder' | 'preview' | 'catalog' | 'history' | 'websearch' | 'analyses' | 'clients' | 'dashboard' | 'purchases') => void;
   unreadCount: number;
   openSettings: () => void;
-  openWebSearch?: () => void;
-  openClientsModal?: () => void;
   settings: CompanySettings;
   onNewQuote?: () => void;
   analysesCount?: number;
-  isScannerOpen?: boolean;
   draftsCount?: number;
   pendingPurchasesCount?: number;
   onOpenDraftsHistory?: () => void;
@@ -45,12 +42,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   setActiveTab,
   unreadCount,
   openSettings,
-  openWebSearch,
-  openClientsModal,
   settings,
   onNewQuote,
   analysesCount = 0,
-  isScannerOpen = false,
   draftsCount = 0,
   pendingPurchasesCount = 0,
   onOpenDraftsHistory,

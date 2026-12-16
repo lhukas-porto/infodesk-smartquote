@@ -126,32 +126,42 @@ export default async function handler(req: any, res: any) {
     };
 
     const endpoint = 'https://api.groq.com/openai/v1/chat/completions';
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
+    const callGroq = async (): Promise<{ status: number; rawText: string }> => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25000);
+      try {
+        const groqRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        const rawText = await groqRes.text();
+        return { status: groqRes.status, rawText };
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
 
-    const groqRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    });
+    let result = await callGroq();
+    if (result.status === 429 || result.status === 503) {
+      await new Promise(r => setTimeout(r, 800));
+      result = await callGroq();
+    }
 
-    clearTimeout(timeout);
-
-    const rawText = await groqRes.text();
     let data: any = {};
     try {
-      data = rawText ? JSON.parse(rawText) : {};
+      data = result.rawText ? JSON.parse(result.rawText) : {};
     } catch {
-      return res.status(groqRes.status >= 400 ? groqRes.status : 502).json({
+      return res.status(result.status >= 400 ? result.status : 502).json({
         success: false,
         error: 'Resposta inválida recebida do servidor Groq.'
       });
     }
-    return res.status(groqRes.status).json(data);
+    return res.status(result.status).json(data);
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';
     console.error('[Groq Proxy Error]:', isTimeout ? 'Timeout de 25s excedido' : err?.message);
