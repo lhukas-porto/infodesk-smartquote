@@ -40,8 +40,11 @@ import {
   Store,
   FileText,
   Scissors,
-  Image as ImageIcon
+  Image as ImageIcon,
+  RefreshCw,
+  MessageSquare
 } from 'lucide-react';
+import { openWhatsAppWithMessage } from '../utils/whatsappFormatter';
 import { Quote, ProcurementItem, Product, CompanySettings } from '../types';
 import { 
   getRegisteredPaymentMethods, 
@@ -55,6 +58,7 @@ import {
   getRegisteredUnits,
   getClientCompanies,
   getProducts,
+  saveProducts,
   savePurchasedProcurementRecord,
   findPurchasedProcurementRecord,
   getPurchasedProcurementRecords,
@@ -73,7 +77,7 @@ import {
 import { normalizeSearchText, extractStoreNameFromUrl, formatCompanyPrefix } from '../utils/aiEmailParser';
 import { formatBRL, formatCurrencyPtBr } from '../utils/currencyFormatter';
 import { generateUuid, sanitizeToUuid, isValidUuid } from '../utils/uuidUtils';
-import { fetchDirectPurchasesFromSupabase, persistQuoteItemPurchaseToSupabase } from '../services/supabase';
+import { fetchDirectPurchasesFromSupabase, persistQuoteItemPurchaseToSupabase, syncBatchProductsToSupabase } from '../services/supabase';
 import { autoFindProductImage } from '../services/imageSearchService';
 import { getStoreBadgeStyle } from './PriceScannerView';
 
@@ -152,7 +156,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
 }) => {
   const defaultTax = settings?.defaultTaxPercent ?? getSettings().defaultTaxPercent ?? 9.1;
   // 1. Filtros Avançados
-  const [statusFilter, setStatusFilter] = useState<'pending' | 'purchased' | 'all'>('pending');
+  const [statusFilter, setStatusFilter] = useState<'pending' | 'purchased' | 'sla_alert' | 'all'>('pending');
   // Filtro de Período Oficial (selecionável no painel de filtros abaixo das abas)
   const [periodPreset, setPeriodPreset] = useState<ProcurementPeriodPreset>('this_month');
   const [referenceDate, setReferenceDate] = useState<Date>(() => new Date());
@@ -836,6 +840,9 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
               purchaseNotes: item.purchaseNotes || purchaseRecord?.purchaseNotes,
               taxPercent: itemTax,
               actualTaxPercent: item.actualTaxPercent ?? purchaseRecord?.actualTaxPercent,
+              deliveryDays: quote.deliveryDays,
+              estimatedDeliveryDate: (item as any).estimatedDeliveryDate,
+              trackingNumber: (item as any).trackingNumber,
               isDirectPurchase: false
             });
           }
@@ -1266,11 +1273,66 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     return contextItems.filter(item => item.purchaseStatus === 'purchased');
   }, [contextItems]);
 
+  const computeProcurementSla = (item: ProcurementItem): { status: 'overdue' | 'due_today' | 'due_soon' | 'ok'; label: string } | null => {
+    if (item.purchaseStatus === 'delivered') return null;
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    let dueMs: number | null = null;
+
+    if (item.estimatedDeliveryDate) {
+      const parsed = new Date(item.estimatedDeliveryDate);
+      if (!Number.isNaN(parsed.getTime())) {
+        dueMs = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+      }
+    } else if (item.deliveryDays && item.approvedAt) {
+      const daysMatch = String(item.deliveryDays).match(/(\d+)/);
+      const baseDate = new Date(item.approvedAt);
+      if (daysMatch && !Number.isNaN(baseDate.getTime())) {
+        const days = parseInt(daysMatch[1], 10);
+        if (days > 0 && days <= 180) {
+          dueMs = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + days).getTime();
+        }
+      }
+    }
+
+    if (dueMs === null) return null;
+    const diffDays = Math.round((dueMs - todayStart) / (1000 * 60 * 60 * 24));
+    if (diffDays < 0) return { status: 'overdue', label: `SLA atrasado (${Math.abs(diffDays)}d)` };
+    if (diffDays === 0) return { status: 'due_today', label: 'Entrega prevista hoje' };
+    if (diffDays <= 2) return { status: 'due_soon', label: `Entrega em ${diffDays}d` };
+    return { status: 'ok', label: 'No prazo' };
+  };
+
+  const slaAlertItems = useMemo(() => {
+    return contextItems.filter(item => {
+      const sla = computeProcurementSla(item);
+      return sla && (sla.status === 'overdue' || sla.status === 'due_today');
+    });
+  }, [contextItems]);
+
+  const handleNotifyClientDispatch = (item: ProcurementItem) => {
+    const matchedQuote = quotes.find(q =>
+      (item.quoteId && q.id === item.quoteId) ||
+      (item.quoteCode && q.code && q.code.trim().toUpperCase() === item.quoteCode.trim().toUpperCase())
+    );
+    const lines = [
+      `Olá${matchedQuote?.contactPerson ? ` ${matchedQuote.contactPerson}` : ''}! Tudo bem?`,
+      `Atualização do pedido *${item.quoteCode}*${item.clientOrderNumber ? ` (OC ${item.clientOrderNumber})` : ''}:`,
+      `• Item: *${item.quantity} ${item.unit} - ${item.name}*`,
+      item.trackingNumber ? `• Código de rastreio: *${item.trackingNumber}*` : null,
+      item.estimatedDeliveryDate ? `• Previsão de entrega: *${formatDatePtBr(item.estimatedDeliveryDate)}*` : null,
+      '',
+      'Qualquer dúvida estamos à disposição!'
+    ].filter(Boolean);
+    openWhatsAppWithMessage(lines.join('\n'), matchedQuote?.clientPhone);
+  };
+
   // Itens da lista regular conforme aba ativa e ordenação por data
   const filteredItems = useMemo(() => {
     let base: ProcurementItem[] = [];
     if (statusFilter === 'pending') base = pendingItems;
     else if (statusFilter === 'purchased') base = purchasedItems;
+    else if (statusFilter === 'sla_alert') base = slaAlertItems;
     else base = contextItems;
 
     if (dateSortOrder === 'none') {
@@ -1306,7 +1368,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       // Mais recentes primeiro (decrescente - padrão)
       return tsB - tsA;
     });
-  }, [statusFilter, pendingItems, purchasedItems, contextItems, dateSortOrder]);
+  }, [statusFilter, pendingItems, purchasedItems, slaAlertItems, contextItems, dateSortOrder]);
 
   // Reset da página atual ao alterar filtros ou ordenação
   useEffect(() => {
@@ -1691,6 +1753,34 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       actualCost: val,
       actualUnitCost: newUnit
     }));
+  };
+
+  const handleSyncPurchaseCostToCatalog = (item: ProcurementItem, newUnitCost: number) => {
+    if (!newUnitCost || newUnitCost <= 0) return;
+    const normName = normalizeSearchText(item.name);
+    const targetIdx = stockProducts.findIndex(p =>
+      (item.productId && p.id === item.productId) ||
+      (item.partNumber && p.partNumber && item.partNumber.trim().toLowerCase() === p.partNumber.trim().toLowerCase()) ||
+      (normName && p.name && normalizeSearchText(p.name) === normName)
+    );
+    if (targetIdx === -1) return;
+
+    const currentProd = stockProducts[targetIdx];
+    const updatedProd: Product = {
+      ...currentProd,
+      costPrice: Number(newUnitCost.toFixed(2)),
+      supplier: item.actualSupplier || item.supplier || currentProd.supplier,
+      sourceUrl: (item.actualPurchaseUrl && item.actualPurchaseUrl.startsWith('http')) ? item.actualPurchaseUrl : currentProd.sourceUrl,
+      lastUpdated: new Date().toISOString()
+    };
+    const nextProducts = [...stockProducts];
+    nextProducts[targetIdx] = updatedProd;
+    setStockProducts(nextProducts);
+    saveProducts(nextProducts);
+    syncBatchProductsToSupabase([updatedProd]).catch((err) => {
+      reportError('Falha ao Atualizar Custo no Catálogo (Supabase)', err, `ProcurementView - ${updatedProd.name}`);
+    });
+    showToast(`Catálogo atualizado: "${updatedProd.name}" agora com custo ${formatBRL(updatedProd.costPrice)}/un.`);
   };
 
   // Salvar Registro de Compra (seja de proposta ou compra direta)
@@ -2711,6 +2801,20 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
             >
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
               <span>Comprados ({stats.purchasedCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('sla_alert')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                statusFilter === 'sla_alert'
+                  ? 'bg-white text-rose-700 shadow-2xs border border-rose-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Itens com prazo de entrega vencendo hoje ou em atraso"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+              <span>SLA/Atraso ({slaAlertItems.length})</span>
             </button>
 
             <button
@@ -5040,6 +5144,23 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
                 </span>
               )}
 
+              {(() => {
+                const sla = computeProcurementSla(item);
+                if (!sla || sla.status === 'ok') return null;
+                return (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs font-bold ${
+                    sla.status === 'overdue'
+                      ? 'bg-rose-50 text-rose-800 border-rose-300'
+                      : sla.status === 'due_today'
+                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-sky-50 text-sky-800 border-sky-200'
+                  }`}>
+                    <Clock className="w-3 h-3" />
+                    <span>{sla.label}</span>
+                  </span>
+                );
+              })()}
+
               {item.purchaseNotes && (
                 <span className="inline-flex items-center gap-1 bg-sky-50 text-sky-800 px-2 py-0.5 rounded-lg border border-sky-200 text-xs font-medium" title={item.purchaseNotes}>
                   <FileText className="w-3 h-3 text-sky-600" />
@@ -5087,7 +5208,36 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
 
             {/* Botão Registrar Compra / Editar */}
             {isPurchased ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(() => {
+                  const normName = normalizeSearchText(item.name);
+                  const matchedProd = stockProducts.find(p =>
+                    (item.productId && p.id === item.productId) ||
+                    (item.partNumber && p.partNumber && item.partNumber.trim().toLowerCase() === p.partNumber.trim().toLowerCase()) ||
+                    (normName && p.name && normalizeSearchText(p.name) === normName)
+                  );
+                  if (!matchedProd || unitPaid <= 0 || Math.abs(matchedProd.costPrice - unitPaid) <= 0.05) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleSyncPurchaseCostToCatalog(item, unitPaid)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                      title={`Custo no catálogo está em ${formatBRL(matchedProd.costPrice)}/un. Clique para atualizar para ${formatBRL(unitPaid)}/un.`}
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Atualizar Catálogo</span>
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => handleNotifyClientDispatch(item)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                  title="Enviar atualização de entrega/rastreio para o cliente no WhatsApp"
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>Avisar Cliente</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPurchaseModal(item)}
@@ -5149,6 +5299,15 @@ Olá! Poderia confirmar a disponibilidade destes itens para faturamento imediato
                   </button>
                 )}
 
+                <button
+                  type="button"
+                  onClick={() => handleNotifyClientDispatch(item)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                  title="Enviar atualização de entrega/rastreio para o cliente no WhatsApp"
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>Avisar Cliente</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPurchaseModal(item)}

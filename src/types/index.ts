@@ -278,6 +278,7 @@ export interface ClientCompany {
   lastUsed?: string;
   logoUrl?: string;
   website?: string;
+  cnpj?: string;
 }
 
 export interface DiscoveredProduct {

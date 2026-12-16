@@ -1,6 +1,8 @@
 import React from 'react';
 import { ShieldCheck, AlertTriangle, AlertCircle, CheckCircle2, X, ArrowRight, UserCheck, DollarSign, FileText } from 'lucide-react';
-import { Quote, QuoteItem } from '../types';
+import { Quote, QuoteItem, Product } from '../types';
+import { getProducts } from '../utils/storage';
+import { normalizeSearchText } from '../utils/aiEmailParser';
 
 export interface AuditIssue {
   id: string;
@@ -11,9 +13,10 @@ export interface AuditIssue {
   itemNumber?: number;
 }
 
-export function auditQuote(quote: Quote): AuditIssue[] {
+export function auditQuote(quote: Quote, catalogProducts?: Product[]): AuditIssue[] {
   const issues: AuditIssue[] = [];
   const items = quote.items || [];
+  const catalog = catalogProducts ?? (typeof localStorage !== 'undefined' ? getProducts() : []);
 
   // 1. Checa se há itens
   if (items.length === 0) {
@@ -39,6 +42,50 @@ export function auditQuote(quote: Quote): AuditIssue[] {
       });
     }
   });
+
+  // 2b. Guardião de Defasagem de Custo (Margin Drift Guard)
+  if (catalog.length > 0) {
+    const nowMs = Date.now();
+    const STALE_DAYS = 45;
+    items.forEach(it => {
+      const itCost = Number(it.costPrice || 0);
+      if (itCost <= 0) return;
+      const normItName = normalizeSearchText(it.name);
+      const matched = catalog.find(p =>
+        (it.productId && p.id === it.productId) ||
+        (it.partNumber && p.partNumber && it.partNumber.trim().toLowerCase() === p.partNumber.trim().toLowerCase()) ||
+        (normItName && p.name && normalizeSearchText(p.name) === normItName)
+      );
+      if (!matched) return;
+
+      const catCost = Number(matched.costPrice || 0);
+      if (catCost > 0 && catCost > itCost * 1.03) {
+        issues.push({
+          id: `cost_drift_${it.id}`,
+          type: 'warning',
+          title: `Item ${it.itemNumber}: Custo abaixo do catálogo atual`,
+          description: `"${it.name}" está cotado com custo R$ ${itCost.toFixed(2)}, mas o catálogo atual está em R$ ${catCost.toFixed(2)}. Confira para não perder margem.`,
+          itemId: it.id,
+          itemNumber: it.itemNumber
+        });
+      } else if (matched.lastUpdated) {
+        const updatedMs = new Date(matched.lastUpdated).getTime();
+        if (!Number.isNaN(updatedMs)) {
+          const daysOld = Math.floor((nowMs - updatedMs) / (1000 * 60 * 60 * 24));
+          if (daysOld > STALE_DAYS) {
+            issues.push({
+              id: `stale_cost_${it.id}`,
+              type: 'info',
+              title: `Item ${it.itemNumber}: Custo sem revisão há ${daysOld} dias`,
+              description: `O custo de "${it.name}" no catálogo foi atualizado há ${daysOld} dias. Recomendado validar antes de enviar.`,
+              itemId: it.id,
+              itemNumber: it.itemNumber
+            });
+          }
+        }
+      }
+    });
+  }
 
   // 3. NCM incompleto ou ausente
   items.forEach(it => {

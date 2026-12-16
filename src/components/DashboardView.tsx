@@ -18,7 +18,9 @@ import {
   Layers,
   Sparkles,
   Truck,
-  ChevronRight
+  ChevronRight,
+  AlertTriangle,
+  ShieldCheck
 } from 'lucide-react';
 import { Quote, ClientCompany, Product } from '../types';
 import { 
@@ -276,6 +278,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const clientMap: Record<string, { company: string; count: number; totalAmount: number; approvedAmount: number }> = {};
     const supplierMap: Record<string, { supplier: string; itemCount: number; totalAmount: number; quoteCount: number }> = {};
     const categoryMap: Record<string, { category: string; itemCount: number; totalAmount: number }> = {};
+    const lossReasonMap: Record<string, { reason: string; count: number; totalAmount: number }> = {};
+    const supplierScorecardMap: Record<string, { supplier: string; purchasesCount: number; quotedTotal: number; actualTotal: number }> = {};
+    let totalProjectedProfitOnPurchased = 0;
+    let totalRealizedProfitOnPurchased = 0;
+    const reconciledDeals: Array<{ code: string; client: string; projectedProfit: number; realizedProfit: number; delta: number }> = [];
 
     for (const q of uniqueQuotes) {
       const amt = q.totalAmount || 0;
@@ -312,6 +319,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               quoteApprovedRevenue += itemRev;
               quoteApprovedRealCost += (itemCost + itemShip + itemTax);
+
+              if (it.actualCostPrice !== undefined && Number(it.actualCostPrice) > 0 && (it.costPrice || 0) > 0) {
+                const quotedItemCost = (it.costPrice || 0) * qty;
+                const quotedShip = (it.shippingCost ?? q.globalShipping ?? 0) * qty;
+                const projTax = itemRev * ((it.taxPercent ?? q.globalTaxPercent ?? 9.1) / 100);
+                const projProf = itemRev - quotedItemCost - quotedShip - projTax;
+                const realProf = itemRev - Number(it.actualCostPrice) - itemShip - itemTax;
+                totalProjectedProfitOnPurchased += projProf;
+                totalRealizedProfitOnPurchased += realProf;
+
+                const realSupp = (it.actualSupplier || it.supplier || 'Fornecedor não informado').trim();
+                if (!supplierScorecardMap[realSupp]) {
+                  supplierScorecardMap[realSupp] = { supplier: realSupp, purchasesCount: 0, quotedTotal: 0, actualTotal: 0 };
+                }
+                supplierScorecardMap[realSupp].purchasesCount++;
+                supplierScorecardMap[realSupp].quotedTotal += quotedItemCost;
+                supplierScorecardMap[realSupp].actualTotal += Number(it.actualCostPrice);
+              }
+            }
+            const purchasedItemsInQuote = approvedItems.filter(it => it.actualCostPrice !== undefined && Number(it.actualCostPrice) > 0);
+            if (purchasedItemsInQuote.length > 0) {
+              let qProj = 0;
+              let qReal = 0;
+              purchasedItemsInQuote.forEach(it => {
+                const qty = (it.approvedQuantity !== undefined && it.approvedQuantity > 0) ? it.approvedQuantity : (it.quantity > 0 ? it.quantity : 1);
+                const rev = (it.unitPrice && it.unitPrice > 0) ? (it.unitPrice * qty) : (it.totalPrice || 0);
+                const qCost = (it.costPrice || 0) * qty;
+                const qShip = (it.shippingCost ?? q.globalShipping ?? 0) * qty;
+                const rShip = it.actualShippingCost !== undefined ? Number(it.actualShippingCost) : qShip;
+                const qTax = rev * ((it.taxPercent ?? q.globalTaxPercent ?? 9.1) / 100);
+                const rTax = rev * ((it.actualTaxPercent ?? it.taxPercent ?? q.globalTaxPercent ?? 9.1) / 100);
+                qProj += (rev - qCost - qShip - qTax);
+                qReal += (rev - Number(it.actualCostPrice) - rShip - rTax);
+              });
+              reconciledDeals.push({
+                code: q.code || q.id,
+                client: resolveClientDisplayName(q.clientCompany, clientCompanies),
+                projectedProfit: qProj,
+                realizedProfit: qReal,
+                delta: qReal - qProj
+              });
             }
           }
         } else if ((q.approvedTotalAmount ?? amt) > 0) {
@@ -341,6 +389,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         negotiatingCount++;
       } else if (status === 'rejected' || status === 'lost') {
         lostCount++;
+        const reasonKey = (q.lossReason && q.lossReason.trim()) ? q.lossReason.trim() : 'Motivo não informado';
+        if (!lossReasonMap[reasonKey]) {
+          lossReasonMap[reasonKey] = { reason: reasonKey, count: 0, totalAmount: 0 };
+        }
+        lossReasonMap[reasonKey].count++;
+        lossReasonMap[reasonKey].totalAmount += amt;
       } else {
         draftCount++;
       }
@@ -439,6 +493,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           .sort((a, b) => (b.totalAmount || 0) - (a.totalAmount || 0))
           .slice(0, 3);
 
+    const lossReasons = Object.values(lossReasonMap).sort((a, b) => b.count - a.count).slice(0, 6);
+    const supplierScorecard = Object.values(supplierScorecardMap)
+      .map(s => ({
+        ...s,
+        variancePct: s.quotedTotal > 0 ? ((s.actualTotal - s.quotedTotal) / s.quotedTotal) * 100 : 0
+      }))
+      .sort((a, b) => b.actualTotal - a.actualTotal)
+      .slice(0, 6);
+    const topReconciledDeals = reconciledDeals.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 5);
+
     return {
       totalQuotes,
       totalQuotedAmount,
@@ -459,7 +523,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       topClients,
       topSuppliers,
       topCategories,
-      displayOpportunities
+      displayOpportunities,
+      lossReasons,
+      supplierScorecard,
+      topReconciledDeals,
+      totalProjectedProfitOnPurchased,
+      totalRealizedProfitOnPurchased
     };
   }, [filteredQuotes, clientCompanies, products]);
 
@@ -955,6 +1024,121 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         </div>
 
+      </div>
+
+      {/* ─── BI DE PERDAS, RECONCILIAÇÃO DE LUCRO E SCORECARD DE FORNECEDORES ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* 1. Motivos de Perda */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="sq-section-title">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              <span>Motivos de Perda</span>
+            </h2>
+            <span className="text-[11px] font-mono font-bold text-slate-500">{stats.lostCount} perdida(s)</span>
+          </div>
+          {stats.lossReasons.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">Nenhuma proposta perdida registrada neste período.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {stats.lossReasons.map(lr => (
+                <div key={lr.reason} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-800 truncate pr-2">{lr.reason}</span>
+                    <span className="font-mono font-bold text-rose-700 shrink-0">{lr.count} ({formatBRL(lr.totalAmount)})</span>
+                  </div>
+                  <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-rose-500 rounded-full"
+                      style={{ width: `${Math.min(100, stats.lostCount > 0 ? (lr.count / stats.lostCount) * 100 : 0)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Reconciliação: Lucro Orçado vs Realizado */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="sq-section-title">
+              <TrendingUp className="w-4 h-4 text-emerald-600" />
+              <span>Lucro Orçado vs. Realizado</span>
+            </h2>
+            {stats.topReconciledDeals.length > 0 && (
+              <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                stats.totalRealizedProfitOnPurchased >= stats.totalProjectedProfitOnPurchased
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-rose-50 text-rose-800 border-rose-200'
+              }`}>
+                {stats.totalRealizedProfitOnPurchased >= stats.totalProjectedProfitOnPurchased ? '+' : ''}
+                {formatBRL(stats.totalRealizedProfitOnPurchased - stats.totalProjectedProfitOnPurchased)}
+              </span>
+            )}
+          </div>
+          {stats.topReconciledDeals.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">Sem compras registradas neste período para comparar.</p>
+          ) : (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Lucro Previsto</span>
+                  <span className="font-mono font-bold text-slate-800">{formatBRL(stats.totalProjectedProfitOnPurchased)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Lucro Realizado</span>
+                  <span className="font-mono font-bold text-emerald-700">{formatBRL(stats.totalRealizedProfitOnPurchased)}</span>
+                </div>
+              </div>
+              {stats.topReconciledDeals.map(deal => (
+                <div key={deal.code} className="flex items-center justify-between text-xs border-b border-slate-100 pb-1.5 last:border-0">
+                  <div className="min-w-0 pr-2">
+                    <span className="font-mono font-bold text-slate-700">{deal.code}</span>
+                    <span className="text-slate-400 ml-1.5 truncate">{deal.client}</span>
+                  </div>
+                  <span className={`font-mono font-bold shrink-0 ${deal.delta >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {deal.delta >= 0 ? '+' : ''}{formatBRL(deal.delta)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Scorecard de Fornecedores */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="sq-section-title">
+              <ShieldCheck className="w-4 h-4 text-amber-600" />
+              <span>Scorecard de Fornecedores</span>
+            </h2>
+            <span className="text-[11px] font-mono font-bold text-slate-500">Desvio vs. Cotado</span>
+          </div>
+          {stats.supplierScorecard.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">Registre compras reais para avaliar desvios de fornecedores.</p>
+          ) : (
+            <div className="space-y-2">
+              {stats.supplierScorecard.map(sc => (
+                <div key={sc.supplier} className="flex items-center justify-between text-xs border-b border-slate-100 pb-1.5 last:border-0">
+                  <div className="min-w-0 pr-2">
+                    <span className="font-bold text-slate-800 block truncate">{sc.supplier}</span>
+                    <span className="text-[10px] text-slate-400">{sc.purchasesCount} compra(s) • {formatBRL(sc.actualTotal)}</span>
+                  </div>
+                  <span className={`font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                    sc.variancePct <= 0
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : sc.variancePct <= 5
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}>
+                    {sc.variancePct > 0 ? '+' : ''}{sc.variancePct.toFixed(1)}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ─── RADAR DE OPORTUNIDADES QUENTES (FOLLOW-UP DE FECHAMENTO) ─── */}

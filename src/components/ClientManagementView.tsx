@@ -267,12 +267,43 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
   const [newCompanyPrefix, setNewCompanyPrefix] = useState<'À' | 'Ao'>('À');
   const [newCompanyLocation, setNewCompanyLocation] = useState('Brasília - DF');
   const [newCompanyWebsite, setNewCompanyWebsite] = useState('');
+  const [newCompanyCnpj, setNewCompanyCnpj] = useState('');
+  const [isLookingUpCnpj, setIsLookingUpCnpj] = useState(false);
 
   // Edit Company state
   const [editCompanyName, setEditCompanyName] = useState('');
   const [editCompanyPrefix, setEditCompanyPrefix] = useState<'À' | 'Ao'>('À');
   const [editCompanyLocation, setEditCompanyLocation] = useState('');
   const [editCompanyWebsite, setEditCompanyWebsite] = useState('');
+  const [editCompanyCnpj, setEditCompanyCnpj] = useState('');
+
+  const handleLookupCnpj = async (rawCnpj: string, mode: 'new' | 'edit') => {
+    const digits = rawCnpj.replace(/\D/g, '');
+    if (digits.length !== 14) {
+      showToast('Informe os 14 dígitos do CNPJ para consultar.');
+      return;
+    }
+    setIsLookingUpCnpj(true);
+    try {
+      const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${digits}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const nome = (data.nome_fantasia || data.razao_social || '').trim();
+      const cidade = [data.municipio, data.uf].filter(Boolean).join(' - ');
+      if (mode === 'new') {
+        if (nome && !newCompanyName.trim()) setNewCompanyName(nome);
+        if (cidade) setNewCompanyLocation(cidade);
+      } else {
+        if (nome && !editCompanyName.trim()) setEditCompanyName(nome);
+        if (cidade) setEditCompanyLocation(cidade);
+      }
+      showToast(`Dados do CNPJ ${digits} carregados com sucesso!`);
+    } catch {
+      showToast('Não foi possível consultar este CNPJ na BrasilAPI.');
+    } finally {
+      setIsLookingUpCnpj(false);
+    }
+  };
 
   // New Contact form state
   const [isAddingContact, setIsAddingContact] = useState(false);
@@ -376,6 +407,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
       locations: [loc],
       contacts: [],
       website: newCompanyWebsite.trim() ? extractCleanDomain(newCompanyWebsite) : undefined,
+      cnpj: newCompanyCnpj.trim() || undefined,
       lastUsed: new Date().toISOString()
     };
     const updated = [newCompany, ...companies];
@@ -385,6 +417,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     setNewCompanyName('');
     setNewCompanyLocation('Brasília - DF');
     setNewCompanyWebsite('');
+    setNewCompanyCnpj('');
     setNewCompanyPrefix('À');
     setIsAddingCompany(false);
     showToast(`Empresa "${newCompany.prefix} ${newCompany.name}" cadastrada!`);
@@ -395,6 +428,7 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
     setEditCompanyPrefix((comp.prefix as 'À' | 'Ao') || (comp.name.trim().toLowerCase().startsWith('ao ') ? 'Ao' : 'À'));
     setEditCompanyLocation(comp.defaultDeliveryLocation || 'Brasília - DF');
     setEditCompanyWebsite(comp.website || (comp.logoUrl && !comp.logoUrl.startsWith('http') ? comp.logoUrl : ''));
+    setEditCompanyCnpj(comp.cnpj || '');
     setIsEditingCompany(true);
   };
 
@@ -411,7 +445,8 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
           prefix: editCompanyPrefix, 
           defaultDeliveryLocation: loc, 
           locations: nextLocs,
-          website: editCompanyWebsite.trim() ? extractCleanDomain(editCompanyWebsite) : undefined
+          website: editCompanyWebsite.trim() ? extractCleanDomain(editCompanyWebsite) : undefined,
+          cnpj: editCompanyCnpj.trim() || undefined
         };
       }
       return c;
@@ -727,6 +762,23 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                     required
                   />
                 </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newCompanyCnpj}
+                    onChange={(e) => setNewCompanyCnpj(e.target.value)}
+                    aria-label="CNPJ da empresa"
+                    className="flex-1 text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500 font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLookingUpCnpj}
+                    onClick={() => handleLookupCnpj(newCompanyCnpj, 'new')}
+                    className="text-xs px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg border border-slate-300 cursor-pointer disabled:opacity-50"
+                  >
+                    {isLookingUpCnpj ? 'Buscando...' : 'Buscar CNPJ'}
+                  </button>
+                </div>
                 <input type="text" value={newCompanyLocation} onChange={(e) => setNewCompanyLocation(e.target.value)} className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500" />
                 <div className="relative flex items-center">
                   <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -946,6 +998,25 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                           Basta colocar o endereço do site principal (ex: <code>sabin.com.br</code>) que o sistema puxa o ícone oficial da aba do navegador.
                         </span>
                       </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">CNPJ</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={editCompanyCnpj}
+                            onChange={(e) => setEditCompanyCnpj(e.target.value)}
+                            className="flex-1 text-xs px-3 py-1.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-sky-500 text-slate-900 font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={isLookingUpCnpj}
+                            onClick={() => handleLookupCnpj(editCompanyCnpj, 'edit')}
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {isLookingUpCnpj ? 'Buscando...' : 'Buscar CNPJ'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                     <div className="flex justify-end gap-2 pt-1">
                       <button type="button" onClick={() => setIsEditingCompany(false)} className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200/60 rounded-lg font-medium cursor-pointer">Cancelar</button>
@@ -984,6 +1055,11 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                               <span>{extractCleanDomain(selectedCompany.website)}</span>
                               <ExternalLink className="w-2.5 h-2.5 opacity-60" />
                             </a>
+                          )}
+                          {selectedCompany.cnpj && (
+                            <span className="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                              CNPJ: {selectedCompany.cnpj}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1027,6 +1103,67 @@ export const ClientManagementView: React.FC<ClientManagementViewProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Ficha 360° do Cliente */}
+              {(() => {
+                const targetClean = selectedCompany.name.replace(/^(ao|à|a|para)\s+/i, '').trim().toLowerCase();
+                const clientQuotes = (quotes || []).filter(q => {
+                  const qClean = (q.clientCompany || '').replace(/^(ao|à|a|para)\s+/i, '').trim().toLowerCase();
+                  return qClean && (qClean === targetClean || qClean.includes(targetClean) || targetClean.includes(qClean));
+                });
+                const totalQuotesCount = clientQuotes.length;
+                const approvedQuotes = clientQuotes.filter(q => q.status === 'approved');
+                const decidedCount = clientQuotes.filter(q => q.status !== 'draft').length;
+                const convRate = decidedCount > 0 ? (approvedQuotes.length / decidedCount) * 100 : 0;
+                const totalQuotedVal = clientQuotes.reduce((acc, q) => acc + Number(q.totalAmount || 0), 0);
+                const totalApprovedVal = approvedQuotes.reduce((acc, q) => acc + Number(q.totalAmount || 0), 0);
+                const catCounts = new Map<string, number>();
+                clientQuotes.forEach(q => (q.items || []).forEach(it => {
+                  if (it.category) catCounts.set(it.category, (catCounts.get(it.category) || 0) + (it.quantity || 1));
+                }));
+                const topCats = Array.from(catCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+                return (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="sq-section-title">
+                        <Briefcase className="w-4 h-4 text-amber-600" />
+                        <span>Ficha 360° do Cliente</span>
+                      </h4>
+                      <span className="text-[11px] font-mono font-bold text-slate-500">
+                        {totalQuotesCount} proposta(s) registrada(s)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <span className="sq-metric-label block">Taxa de Conversão</span>
+                        <span className="text-sm font-bold font-mono text-emerald-700">{convRate.toFixed(1)}%</span>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <span className="sq-metric-label block">Total Cotado</span>
+                        <span className="text-sm font-bold font-mono text-slate-900">R$ {totalQuotedVal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <span className="sq-metric-label block">Faturamento Aprovado</span>
+                        <span className="text-sm font-bold font-mono text-amber-700">R$ {totalApprovedVal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <span className="sq-metric-label block">Aprovações</span>
+                        <span className="text-sm font-bold font-mono text-slate-900">{approvedQuotes.length} / {decidedCount}</span>
+                      </div>
+                    </div>
+                    {topCats.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <span className="text-[11px] font-semibold text-slate-500">Principais categorias:</span>
+                        {topCats.map(([cat, qty]) => (
+                          <span key={cat} className="text-[11px] bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-lg font-medium">
+                            {cat} ({qty} un)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Localidades de Entrega */}
               <div className="bg-slate-50/90 border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-3">
