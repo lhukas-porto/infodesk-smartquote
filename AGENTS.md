@@ -93,4 +93,18 @@ Todo e qualquer produto novo cadastrado, importado ou descoberto por IA/NCM deve
 4. **FEEDBACK & "MATAR NA MOSCA"**:
    - Sempre que o Lucas reportar uma mensagem ou colar o log copiado do toast de erro, os agentes devem analisar a causa raiz imediatamente (RCA), sem desculpas nem rodeios, e implementar o fix definitivo no primeiro ciclo de correção.
 
+---
+
+## 🛡️ REGRA DE OURO: PROTEÇÃO CONTRA ESTOURO DE COTA / EGRESS NO SUPABASE (REGRA DO LUCAS)
+
+1. **PROIBIDO GERAR TRÁFEGO EXCESSIVO NO BANCO**:
+   - É terminantemente proibido implementar qualquer alteração que faça polling frequente, loops de re-sincronização, `select('*')` repetido em tabelas grandes (com base64), re-upload em massa do catálogo/propostas ou disparos automáticos que possam estourar o limite de Egress/cota do plano gratuito do Supabase.
+
+2. **AVISO OBRIGATÓRIO ANTES DE EXECUTAR**:
+   - Se qualquer melhoria ou nova funcionalidade tiver risco de aumentar significativamente o consumo de banda (egress), storage ou número de requisições no Supabase, o agente **DEVE PARAR, NÃO ALTERAR NADA e AVISAR O LUCAS ANTES** explicando o impacto e propondo uma alternativa leve/incremental.
+
+3. **VALIDAÇÃO DE IMPACTO**:
+   - Toda alteração em `src/services/supabase.ts`, `src/utils/storage.ts` ou hooks de sincronização em `src/App.tsx` deve manter ou **reduzir** o volume de dados trafegados com o Supabase — nunca aumentar.
+
+
 
