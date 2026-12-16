@@ -166,6 +166,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigateToBuilder,
   onOpenQuote
 }) => {
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
   const [period, setPeriod] = useState<DatePeriodFilter>('thisMonth');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
@@ -280,6 +281,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const clientMap: Record<string, { company: string; count: number; totalAmount: number; approvedAmount: number }> = {};
     const supplierMap: Record<string, { supplier: string; itemCount: number; totalAmount: number; quoteCount: number }> = {};
     const categoryMap: Record<string, { category: string; itemCount: number; totalAmount: number }> = {};
+    const categoryProductsMap: Record<string, Record<string, { name: string; soldQty: number; soldAmount: number; quotedQty: number; quotedAmount: number }>> = {};
     const lossReasonMap: Record<string, { reason: string; count: number; totalAmount: number }> = {};
     const supplierScorecardMap: Record<string, { supplier: string; purchasesCount: number; quotedTotal: number; actualTotal: number }> = {};
     let totalProjectedProfitOnPurchased = 0;
@@ -446,6 +448,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           }
           categoryMap[cat].itemCount += qty;
           categoryMap[cat].totalAmount += itemAmt;
+
+          if (!categoryProductsMap[cat]) categoryProductsMap[cat] = {};
+          const prodKey = normItName || (it.name || 'Produto').trim().toLowerCase();
+          if (!categoryProductsMap[cat][prodKey]) {
+            categoryProductsMap[cat][prodKey] = {
+              name: (matchedCatalog?.name || it.name || 'Produto sem nome').trim(),
+              soldQty: 0,
+              soldAmount: 0,
+              quotedQty: 0,
+              quotedAmount: 0
+            };
+          }
+          categoryProductsMap[cat][prodKey].quotedQty += qty;
+          categoryProductsMap[cat][prodKey].quotedAmount += itemAmt;
+          const isApprovedItem = isApproved && !(it.approved === false && it.approvedQuantity === 0) && !(it.isOptional && it.approved !== true);
+          if (isApprovedItem) {
+            const soldQ = (it.approvedQuantity !== undefined && it.approvedQuantity > 0) ? it.approvedQuantity : qty;
+            const soldA = (it.unitPrice && it.unitPrice > 0) ? (it.unitPrice * soldQ) : itemAmt;
+            categoryProductsMap[cat][prodKey].soldQty += soldQ;
+            categoryProductsMap[cat][prodKey].soldAmount += soldA;
+          }
         }
       } else {
         const markup = q.averageMargin !== undefined && q.averageMargin !== null ? Number(q.averageMargin) : 35;
@@ -481,13 +504,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const totalCategoryVolume = Object.values(categoryMap).reduce((acc, c) => acc + c.totalAmount, 0) || totalQuotedAmount || 1;
     const topCategories = Object.values(categoryMap)
       .sort((a, b) => b.totalAmount - a.totalAmount)
-      .map(cat => ({
-        ...cat,
-        percentage: Math.min(100, Math.max(0, (cat.totalAmount / totalCategoryVolume) * 100)),
-        badgeStyle: getCategoryBadgeStyle(cat.category),
-        icon: getCategoryIcon(cat.category),
-        barColor: getCategoryBarColor(cat.category)
-      }));
+      .map(cat => {
+        const prodEntries = Object.values(categoryProductsMap[cat.category] || {});
+        const topProducts = prodEntries
+          .sort((a, b) => {
+            if (b.soldAmount !== a.soldAmount) return b.soldAmount - a.soldAmount;
+            if (b.soldQty !== a.soldQty) return b.soldQty - a.soldQty;
+            return b.quotedAmount - a.quotedAmount;
+          })
+          .slice(0, 5);
+        return {
+          ...cat,
+          percentage: Math.min(100, Math.max(0, (cat.totalAmount / totalCategoryVolume) * 100)),
+          badgeStyle: getCategoryBadgeStyle(cat.category),
+          icon: getCategoryIcon(cat.category),
+          barColor: getCategoryBarColor(cat.category),
+          topProducts
+        };
+      });
 
     // Radar de Oportunidades Quentes (Propostas em Negociação Ativa ou Enviadas recentes)
     const hotOpportunities = uniqueQuotes
@@ -914,7 +948,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <Layers className="w-4 h-4 text-amber-600" />
                 <span>Mix de Departamentos (15 Categorias Oficiais)</span>
               </h2>
-              <span className="text-xs text-slate-400 font-medium">Participação em volume</span>
+              <span className="text-xs text-slate-400 font-medium">Clique no departamento para ver o Top 5</span>
             </div>
 
             {stats.topCategories.length === 0 ? (
@@ -926,36 +960,100 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {stats.topCategories.map((cat, idx) => (
                     <div 
                       key={idx}
-                      className={`${cat.barColor} h-full transition-all duration-500`}
+                      onClick={() => setSelectedDepartment(prev => prev === cat.category ? null : cat.category)}
+                      className={`${cat.barColor} h-full transition-all duration-500 cursor-pointer hover:opacity-85`}
                       style={{ width: `${cat.percentage}%` }}
-                      title={`${cat.category}: ${cat.percentage.toFixed(1)}%`}
+                      title={`${cat.category}: ${cat.percentage.toFixed(1)}% (clique para ver Top 5 produtos)`}
                     />
                   ))}
                 </div>
 
                 {/* Grid de Tags Temáticas com Ícones */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                  {stats.topCategories.slice(0, 6).map((cat, idx) => (
-                    <div 
-                      key={idx}
-                      className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xs ${cat.badgeStyle}`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-base shrink-0">{cat.icon}</span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold truncate">{cat.category}</p>
-                          <p className="text-[10px] opacity-80">{cat.itemCount} item(ns) cotado(s)</p>
+                  {stats.topCategories.slice(0, 6).map((cat, idx) => {
+                    const isSelected = selectedDepartment === cat.category;
+                    return (
+                      <button
+                        type="button"
+                        key={idx}
+                        onClick={() => setSelectedDepartment(prev => prev === cat.category ? null : cat.category)}
+                        className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xs cursor-pointer text-left ${cat.badgeStyle} ${isSelected ? 'ring-2 ring-amber-500 shadow-sm' : ''}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-base shrink-0">{cat.icon}</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold truncate">{cat.category}</p>
+                            <p className="text-[10px] opacity-80">{cat.itemCount} item(ns) cotado(s)</p>
+                          </div>
                         </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <span className="font-mono font-bold text-xs tabular-nums">{cat.percentage.toFixed(1)}%</span>
-                        <p className="text-[10px] opacity-75 font-mono tabular-nums">
-                          {formatBRL(cat.totalAmount)}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
+                        <div className="text-right shrink-0">
+                          <span className="font-mono font-bold text-xs tabular-nums">{cat.percentage.toFixed(1)}%</span>
+                          <p className="text-[10px] opacity-75 font-mono tabular-nums">
+                            {formatBRL(cat.totalAmount)}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {/* Drill-down: Top 5 Produtos Mais Vendidos do Departamento Selecionado */}
+                {selectedDepartment && (() => {
+                  const deptData = stats.topCategories.find(c => c.category === selectedDepartment);
+                  if (!deptData) return null;
+                  return (
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 animate-fadeIn">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-base">{deptData.icon}</span>
+                          <h3 className="text-xs font-bold text-slate-900 truncate">
+                            Top 5 Produtos Mais Vendidos — {deptData.category}
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDepartment(null)}
+                          className="text-[11px] font-bold text-slate-500 hover:text-slate-800 px-2 py-0.5 rounded-lg hover:bg-slate-200/70 cursor-pointer"
+                        >
+                          Fechar
+                        </button>
+                      </div>
+                      {deptData.topProducts.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-2 text-center">Nenhum produto registrado neste departamento.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {deptData.topProducts.map((tp, rankIdx) => {
+                            const hasSales = tp.soldAmount > 0;
+                            return (
+                              <div key={rankIdx} className="bg-white border border-slate-200/90 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="w-5 h-5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
+                                    #{rankIdx + 1}
+                                  </span>
+                                  <span className="font-semibold text-slate-800 truncate" title={tp.name}>
+                                    {tp.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                                    hasSales
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}>
+                                    {hasSales ? `${tp.soldQty} vendido(s)` : `${tp.quotedQty} cotado(s)`}
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                                    {formatBRL(hasSales ? tp.soldAmount : tp.quotedAmount)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
