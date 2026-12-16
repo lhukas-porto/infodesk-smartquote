@@ -28,6 +28,7 @@ import {
   Tag,
   Calendar,
   FileSpreadsheet,
+  RefreshCw,
   Clock,
   AlertTriangle
 } from 'lucide-react';
@@ -64,6 +65,7 @@ import {
 } from '../services/supabase';
 import { 
   normalizeToOfficialCategory,
+  inferOfficialCategoryFromProduct,
   normalizeSearchText,
   resolveProductModelAndPartNumber
 } from '../utils/aiEmailParser';
@@ -298,7 +300,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
 
   const categories = React.useMemo(() => {
-    return ['all', ...Array.from(new Set(products.map(p => normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos')).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
+    return ['all', ...Array.from(new Set(products.map(p => normalizeToOfficialCategory(p.category || 'Diversos & Sazonais')).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
   }, [products]);
 
   const filteredProducts = React.useMemo(() => {
@@ -309,7 +311,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                             normalizeSearchText(p.sku).includes(term) ||
                             normalizeSearchText(p.partNumber).includes(term) ||
                             normalizeSearchText(p.description).includes(term);
-      const matchesCat = selectedCategory === 'all' || normalizeToOfficialCategory(p.category || 'Informática, Hardware & Periféricos') === selectedCategory;
+      const matchesCat = selectedCategory === 'all' || normalizeToOfficialCategory(p.category || 'Diversos & Sazonais') === selectedCategory;
       return matchesSearch && matchesCat;
     });
   }, [products, deferredSearchTerm, selectedCategory]);
@@ -593,6 +595,33 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     };
   }, [setProducts]);
 
+  const handleReclassifyCatalogCategories = () => {
+    const changedProducts: Product[] = [];
+    const nextProducts = products.map(p => {
+      const inferred = inferOfficialCategoryFromProduct(p.name, p.description, p.ncm, p.category);
+      if (inferred && inferred !== p.category) {
+        const updated = { ...p, category: inferred, lastUpdated: new Date().toISOString() };
+        changedProducts.push(updated);
+        return updated;
+      }
+      return p;
+    });
+
+    if (changedProducts.length === 0) {
+      setImportStatus('✅ Todas as categorias do catálogo já estão classificadas corretamente.');
+      setTimeout(() => setImportStatus(null), 4000);
+      return;
+    }
+
+    setProducts(nextProducts);
+    saveProducts(nextProducts);
+    syncBatchProductsToSupabase(changedProducts).catch((err) => {
+      reportError('Falha ao Sincronizar Categorias Reclassificadas no Supabase', err, 'CatalogView - handleReclassifyCatalogCategories');
+    });
+    setImportStatus(`✨ ${changedProducts.length} produto(s) reclassificado(s) para o departamento correto e sincronizado(s)!`);
+    setTimeout(() => setImportStatus(null), 5000);
+  };
+
   const handleSaveNewProductFromModal = (newProd: Product, shippingCost: number) => {
     const cleanName = newProd.name.trim();
     const cleanPn = (newProd.partNumber || '').trim().toLowerCase();
@@ -825,6 +854,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             <input type="file" accept=".csv" onChange={handleFileUpload} className="hidden" />
           </label>
 
+
+          <button
+            type="button"
+            onClick={handleReclassifyCatalogCategories}
+            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer"
+            title="Reclassifica automaticamente produtos com categoria incorreta ou genérica usando regras inteligentes + NCM"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Reclassificar Categorias</span>
+          </button>
 
           <button
             type="button"
@@ -1286,7 +1325,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             sku: '',
             name: '',
             description: '',
-            category: 'Informática, Hardware & Periféricos',
+            category: 'Diversos & Sazonais',
             costPrice: 0,
             unit: 'Un.',
             stock: 10,

@@ -1,6 +1,6 @@
 import { ClientCompany, ClientContact, CompanySettings, IncomingEmail, Product, Quote, QuoteItem, QuoteKit } from '../types';
 import { defaultCompanySettings, initialClientCompanies, initialEmails } from './mockData';
-import { normalizeSearchText, normalizeToOfficialCategory } from './aiEmailParser';
+import { normalizeSearchText, normalizeToOfficialCategory, inferOfficialCategoryFromProduct } from './aiEmailParser';
 import { sanitizeToUuid, generateUuid } from './uuidUtils';
 import { reportError } from '../services/errorReporter';
 import {
@@ -3238,7 +3238,7 @@ export const restoreCatalogFromQuotesAndBackups = (
       ncm: it.ncm || '',
       name: cleanName,
       description: '',
-      category: normalizeToOfficialCategory(it.category || 'Informática, Hardware & Periféricos'),
+      category: inferOfficialCategoryFromProduct(cleanName, '', it.ncm, it.category),
       costPrice: Number(it.costPrice) || Number(it.unitPrice) || Number(it.actualCostPrice) || Number(it.actualUnitCostPrice) || 0,
       unit: it.unit || 'Un.',
       supplier: it.supplier || '',

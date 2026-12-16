@@ -17,6 +17,7 @@ import {
   extractStoreNameFromUrl,
   getCategoryFromNcm,
   normalizeToOfficialCategory,
+  inferOfficialCategoryFromProduct,
   OFFICIAL_CATEGORIES
 } from '../utils/aiEmailParser';
 import { CreatableCombobox } from './CreatableCombobox';
@@ -568,7 +569,16 @@ export const ProductEditModal: React.FC<ProductEditModalProps> = ({
                     type="text"
                     required
                     value={draft.name || ''}
-                    onChange={(e) => setDraft(prev => ({ ...prev, name: e.target.value }))}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setDraft(prev => {
+                        const isNewOrGeneric = !product?.id && (!prev.category || prev.category === 'Diversos & Sazonais' || prev.category === 'Informática, Hardware & Periféricos');
+                        const nextCat = isNewOrGeneric
+                          ? inferOfficialCategoryFromProduct(nextName, prev.description, prev.ncm)
+                          : prev.category;
+                        return { ...prev, name: nextName, category: nextCat };
+                      });
+                    }}
                     onPaste={handlePasteImage}
                     className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100 transition shadow-2xs text-xs sm:text-sm"
                   />

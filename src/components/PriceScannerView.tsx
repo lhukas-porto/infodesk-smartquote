@@ -43,6 +43,7 @@ import {
   reconcileSupplierAndProductUrl,
   normalizeSearchText,
   normalizeToOfficialCategory,
+  inferOfficialCategoryFromProduct,
   resolveProductModelAndPartNumber,
   sanitizeSupplierName,
   calculateCommercialUnitPrice
@@ -1235,7 +1236,7 @@ const PriceScannerViewComponent: React.FC<PriceScannerViewProps> = ({
         ncm: cleanNcmCode(prod.ncm || ''),
         name: prod.standardizedName,
         description: fullDesc || prod.description || '',
-        category: normalizeToOfficialCategory(prod.category || 'Informática, Hardware & Periféricos'),
+        category: inferOfficialCategoryFromProduct(prod.standardizedName, fullDesc || prod.description, prod.ncm, prod.category),
         costPrice: cost > 0 ? Number(cost.toFixed(2)) : Number(price.toFixed(2)),
         unit: prod.unit || 'Un.',
         supplier: sanitizeSupplierName(prod.supplier || directInfo.store),
