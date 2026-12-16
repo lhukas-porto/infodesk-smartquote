@@ -27,6 +27,8 @@ import {
   formatCompanyPrefix, 
   resolveSupplierName,
   normalizeToOfficialCategory,
+  inferOfficialCategoryFromProduct,
+  normalizeSearchText,
   normalizeQuoteCode
 } from '../utils/aiEmailParser';
 import { getClientCompanies } from '../utils/storage';
@@ -428,9 +430,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           supplierMap[supp].totalAmount += cost > 0 ? cost : itemAmt * 0.75;
           supplierMap[supp].quoteCount++;
 
-          // Categorias Oficiais
-          const rawCat = it.category || '';
-          const cat = normalizeToOfficialCategory(rawCat);
+          // Categorias Oficiais (prioriza categoria atualizada no Catálogo + classificador inteligente para corrigir itens antigos)
+          const normItName = normalizeSearchText(it.name);
+          const matchedCatalog = (products || []).find(p =>
+            (it.productId && p.id === it.productId) ||
+            (it.partNumber && p.partNumber && it.partNumber.trim().toLowerCase() === p.partNumber.trim().toLowerCase()) ||
+            (normItName && p.name && normalizeSearchText(p.name) === normItName)
+          );
+          const rawCat = (matchedCatalog?.category && matchedCatalog.category !== 'Diversos & Sazonais')
+            ? matchedCatalog.category
+            : (it.category || '');
+          const cat = inferOfficialCategoryFromProduct(it.name, it.description, it.ncm || matchedCatalog?.ncm, rawCat);
           if (!categoryMap[cat]) {
             categoryMap[cat] = { category: cat, itemCount: 0, totalAmount: 0 };
           }
