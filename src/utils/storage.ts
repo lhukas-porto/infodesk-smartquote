@@ -2417,70 +2417,53 @@ export const getPurchasedProcurementRecords = (): Record<string, ProcurementPurc
   return inMemoryProcurementPurchases ? { ...inMemoryProcurementPurchases } : {};
 };
 
-const persistProcurementPurchasesMap = (map: Record<string, ProcurementPurchaseRecord>): void => {
-  const sanitizedMap: Record<string, ProcurementPurchaseRecord> = {};
-  for (const [k, v] of Object.entries(map)) {
-    if (v) sanitizedMap[k] = sanitizePurchaseRecordForStorage(v);
+const getCanonicalPurchaseKey = (record: ProcurementPurchaseRecord, fallbackKey?: string): string => {
+  if (record.itemId && record.itemId.includes('_split_')) {
+    return record.itemId;
   }
-  inMemoryProcurementPurchases = sanitizedMap;
+  if (record.quoteId && record.itemId) {
+    return `${record.quoteId}_${record.itemId}`;
+  }
+  if (record.itemId) {
+    return record.itemId;
+  }
+  if (record.quoteCode && record.itemNumber !== undefined) {
+    return `${record.quoteCode.trim().toUpperCase()}#item_${record.itemNumber}`;
+  }
+  if (record.quoteCode && record.name) {
+    return `${record.quoteCode.trim().toUpperCase()}:::${normalizeSearchText(record.name)}`;
+  }
+  return fallbackKey || `purchase_${Date.now()}`;
+};
+
+const persistProcurementPurchasesMap = (map: Record<string, ProcurementPurchaseRecord>): void => {
+  const compactMap: Record<string, ProcurementPurchaseRecord> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (!v) continue;
+    const cleaned = sanitizePurchaseRecordForStorage(v);
+    const canonicalKey = getCanonicalPurchaseKey(cleaned, k);
+    compactMap[canonicalKey] = cleaned;
+  }
+  inMemoryProcurementPurchases = compactMap;
   try {
-    localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(sanitizedMap));
-  } catch (storageErr) {
-    console.warn('localStorage cheio ao salvar compras (mantendo em memória e enviando à nuvem):', storageErr);
-    if (typeof window !== 'undefined') {
-      reportError('Armazenamento local cheio ao salvar compra (enviando direto à nuvem)', storageErr, 'storage - persistProcurementPurchasesMap');
+    localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(compactMap));
+  } catch {
+    pruneLocalStorage();
+    try {
+      localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(compactMap));
+    } catch (storageErr) {
+      console.warn('localStorage cheio ao salvar compras (mantendo em memória e enviando à nuvem):', storageErr);
     }
   }
-  syncAppSyncKeyToCloud('procurement_purchases_v1', sanitizedMap);
+  syncAppSyncKeyToCloud('procurement_purchases_v1', compactMap);
 };
 
 export const savePurchasedProcurementRecord = (record: ProcurementPurchaseRecord): void => {
   if (!record || (!record.itemId && !record.name)) return;
   try {
     const map = getPurchasedProcurementRecords();
-
-    // 1. Chave direta por itemId
-    if (record.itemId) {
-      map[record.itemId] = record;
-    }
-
-    // Se for lote fracionado (_split_), salva estritamente pela chave única do lote para não sobrescrever nem vazar para o lote irmão
-    const isSplitLot = Boolean(record.itemId && record.itemId.includes('_split_'));
-    if (!isSplitLot) {
-      // 2. Chave composta por quoteId + itemId
-      if (record.quoteId && record.itemId) {
-        map[`${record.quoteId}_${record.itemId}`] = record;
-      }
-
-      // 3. Chave resiliente por quoteCode + itemNumber (o número do item NUNCA muda mesmo ao re-gerar UUID no banco!)
-      if (record.quoteCode && record.itemNumber !== undefined) {
-        const codeUpper = record.quoteCode.trim().toUpperCase();
-        map[`${codeUpper}#item_${record.itemNumber}`] = record;
-        map[`${codeUpper}#${record.itemNumber}`] = record;
-      }
-
-      // 4. Chave resiliente por quoteId + itemNumber
-      if (record.quoteId && record.itemNumber !== undefined) {
-        map[`${record.quoteId}#item_${record.itemNumber}`] = record;
-      }
-
-      // 5. Chave por quoteCode + nome normalizado
-      if (record.quoteCode && record.name) {
-        const codeUpper = record.quoteCode.trim().toUpperCase();
-        const rawSig = `${record.quoteCode}_${record.name}`.trim().toLowerCase();
-        const normSig = `${codeUpper}:::${normalizeSearchText(record.name)}`;
-        const cleanNameSig = `${codeUpper}:::${record.name.trim().toLowerCase()}`;
-        map[rawSig] = record;
-        map[normSig] = record;
-        map[cleanNameSig] = record;
-      }
-
-      // 6. Chave por quoteId + nome normalizado
-      if (record.quoteId && record.name) {
-        map[`${record.quoteId}:::${normalizeSearchText(record.name)}`] = record;
-      }
-    }
-
+    const canonicalKey = getCanonicalPurchaseKey(record);
+    map[canonicalKey] = record;
     persistProcurementPurchasesMap(map);
   } catch (err) {
     reportError('Falha ao Registrar Compra Localmente', err, `savePurchasedProcurementRecord: ${record.name}`);
@@ -2496,33 +2479,8 @@ export const savePurchasedProcurementRecordsBatch = (records: ProcurementPurchas
     for (const record of records) {
       if (!record || (!record.itemId && !record.name)) continue;
       hasChanges = true;
-
-      if (record.itemId) {
-        map[record.itemId] = record;
-      }
-      if (record.quoteId && record.itemId) {
-        map[`${record.quoteId}_${record.itemId}`] = record;
-      }
-      if (record.quoteCode && record.itemNumber !== undefined) {
-        const codeUpper = record.quoteCode.trim().toUpperCase();
-        map[`${codeUpper}#item_${record.itemNumber}`] = record;
-        map[`${codeUpper}#${record.itemNumber}`] = record;
-      }
-      if (record.quoteId && record.itemNumber !== undefined) {
-        map[`${record.quoteId}#item_${record.itemNumber}`] = record;
-      }
-      if (record.quoteCode && record.name) {
-        const codeUpper = record.quoteCode.trim().toUpperCase();
-        const rawSig = `${record.quoteCode}_${record.name}`.trim().toLowerCase();
-        const normSig = `${codeUpper}:::${normalizeSearchText(record.name)}`;
-        const cleanNameSig = `${codeUpper}:::${record.name.trim().toLowerCase()}`;
-        map[rawSig] = record;
-        map[normSig] = record;
-        map[cleanNameSig] = record;
-      }
-      if (record.quoteId && record.name) {
-        map[`${record.quoteId}:::${normalizeSearchText(record.name)}`] = record;
-      }
+      const canonicalKey = getCanonicalPurchaseKey(record);
+      map[canonicalKey] = record;
     }
 
     if (hasChanges) {
