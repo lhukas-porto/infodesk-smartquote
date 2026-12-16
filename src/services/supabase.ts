@@ -2736,9 +2736,11 @@ export async function saveAppSyncStateToSupabase(key: string, value: any): Promi
         return;
       }
       console.warn(`[Supabase] Erro ao salvar app_sync_state (${key}):`, error.message);
+      throw error;
     }
   } catch (err) {
     console.warn(`[Supabase] Exceção ao salvar app_sync_state (${key}):`, err);
+    throw err;
   }
 }
 

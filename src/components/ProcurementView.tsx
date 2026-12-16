@@ -275,6 +275,9 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     const handleSplitsChanged = () => {
       setSplitVersion(v => v + 1);
     };
+    const handlePurchasesChanged = () => {
+      setPurchaseVersion(v => v + 1);
+    };
     const handleImagesUpdated = () => {
       setImageVersion(v => v + 1);
     };
@@ -286,6 +289,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
     window.addEventListener('infodesk_metadata_changed', handleMetaChanged);
     window.addEventListener('infodesk_direct_purchases_changed', handleDirectPurchasesChanged);
     window.addEventListener('infodesk_procurement_splits_changed', handleSplitsChanged);
+    window.addEventListener('infodesk_procurement_purchases_changed', handlePurchasesChanged);
     window.addEventListener('infodesk_product_images_updated', handleImagesUpdated);
     window.addEventListener('infodesk_products_changed', handleProductsChanged);
 
@@ -328,6 +332,7 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       window.removeEventListener('infodesk_metadata_changed', handleMetaChanged);
       window.removeEventListener('infodesk_direct_purchases_changed', handleDirectPurchasesChanged);
       window.removeEventListener('infodesk_procurement_splits_changed', handleSplitsChanged);
+      window.removeEventListener('infodesk_procurement_purchases_changed', handlePurchasesChanged);
       window.removeEventListener('infodesk_product_images_updated', handleImagesUpdated);
       window.removeEventListener('infodesk_products_changed', handleProductsChanged);
     };
@@ -507,7 +512,11 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
       part1Cost: splitCustomPart1Cost,
       part1Revenue: splitCustomPart1Revenue,
       part2Cost: splitCustomPart2Cost,
-      part2Revenue: splitCustomPart2Revenue
+      part2Revenue: splitCustomPart2Revenue,
+      quoteId: itemToSplit.quoteId,
+      quoteCode: itemToSplit.quoteCode,
+      itemNumber: itemToSplit.itemNumber,
+      itemName: itemToSplit.name
     }, targetPartId);
     if (ok) {
       setSplitVersion(v => v + 1);
@@ -609,10 +618,23 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
           const qty = rawQty;
           const quotedUnitPrice = item.unitPrice;
           const quotedTotalPrice = Number((quotedUnitPrice * qty).toFixed(2));
+          const normItemName = normalizeSearchText(item.name);
+          const quoteCodeUpper = quote.code?.trim().toUpperCase();
           const splitConfig =
             splitsMap[baseId] ||
             (quote.code ? splitsMap[`${quote.code}_${itemId}`] : undefined) ||
-            (itemId ? Object.values(splitsMap).find(sc => sc?.originalItemId?.endsWith(`_${itemId}`)) : undefined);
+            (itemId ? Object.values(splitsMap).find(sc => sc?.originalItemId?.endsWith(`_${itemId}`)) : undefined) ||
+            Object.values(splitsMap).find(sc => {
+              if (!sc) return false;
+              const sameQuote =
+                (quote.id && sc.quoteId === quote.id) ||
+                (quoteCodeUpper && sc.quoteCode?.trim().toUpperCase() === quoteCodeUpper) ||
+                (quote.id && sc.originalItemId?.startsWith(`${quote.id}_`));
+              if (!sameQuote) return false;
+              if (item.itemNumber !== undefined && sc.itemNumber !== undefined && item.itemNumber === sc.itemNumber) return true;
+              if (normItemName && sc.itemName && normalizeSearchText(sc.itemName) === normItemName) return true;
+              return false;
+            });
 
           // Resolução inteligente da imagem e sincronização de dados com o catálogo oficial (estoque)
           const matchedStockProduct = stockProducts.find(p =>
@@ -1890,7 +1912,9 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
         purchaseNotes: aggregatedSplitNotes,
         actualTaxPercent: Number(purchaseForm.taxPercent),
         clientOrderNumber: effectiveOrderNum
-      }).catch(() => {});
+      }).catch((err) => {
+        reportError('Falha ao Salvar Status da Compra no Supabase', err, `ProcurementView - ${activeItemForPurchase.name}`);
+      });
     }
 
     onUpdateQuote({

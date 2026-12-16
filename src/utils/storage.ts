@@ -2,6 +2,7 @@ import { ClientCompany, ClientContact, CompanySettings, IncomingEmail, Product, 
 import { defaultCompanySettings, initialClientCompanies, initialEmails, initialProducts, initialSentQuotes } from './mockData';
 import { normalizeSearchText, normalizeToOfficialCategory } from './aiEmailParser';
 import { sanitizeToUuid, generateUuid } from './uuidUtils';
+import { reportError } from '../services/errorReporter';
 import {
   syncRegisteredMetadataToSupabase,
   syncClientCompaniesToSupabase,
@@ -2383,14 +2384,46 @@ export interface ProcurementPurchaseRecord {
 }
 
 const PROCUREMENT_PURCHASES_KEY = 'infodesk_procurement_purchases_v1';
+let inMemoryProcurementPurchases: Record<string, ProcurementPurchaseRecord> | null = null;
+
+const sanitizePurchaseRecordForStorage = (record: ProcurementPurchaseRecord): ProcurementPurchaseRecord => {
+  if (!record || typeof record !== 'object') return record;
+  const cleaned = { ...record };
+  if (typeof cleaned.imageUrl === 'string' && cleaned.imageUrl.startsWith('data:')) {
+    delete cleaned.imageUrl;
+  }
+  return cleaned;
+};
 
 export const getPurchasedProcurementRecords = (): Record<string, ProcurementPurchaseRecord> => {
   try {
     const raw = localStorage.getItem(PROCUREMENT_PURCHASES_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      inMemoryProcurementPurchases = parsed;
+      return parsed;
+    }
   } catch {
-    return {};
+    // fallback para memória
   }
+  return inMemoryProcurementPurchases ? { ...inMemoryProcurementPurchases } : {};
+};
+
+const persistProcurementPurchasesMap = (map: Record<string, ProcurementPurchaseRecord>): void => {
+  const sanitizedMap: Record<string, ProcurementPurchaseRecord> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (v) sanitizedMap[k] = sanitizePurchaseRecordForStorage(v);
+  }
+  inMemoryProcurementPurchases = sanitizedMap;
+  try {
+    localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(sanitizedMap));
+  } catch (storageErr) {
+    console.warn('localStorage cheio ao salvar compras (mantendo em memória e enviando à nuvem):', storageErr);
+    if (typeof window !== 'undefined') {
+      reportError('Armazenamento local cheio ao salvar compra (enviando direto à nuvem)', storageErr, 'storage - persistProcurementPurchasesMap');
+    }
+  }
+  syncAppSyncKeyToCloud('procurement_purchases_v1', sanitizedMap);
 };
 
 export const savePurchasedProcurementRecord = (record: ProcurementPurchaseRecord): void => {
@@ -2440,10 +2473,9 @@ export const savePurchasedProcurementRecord = (record: ProcurementPurchaseRecord
       }
     }
 
-    localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(map));
-    syncAppSyncKeyToCloud('procurement_purchases_v1', map);
+    persistProcurementPurchasesMap(map);
   } catch (err) {
-    console.warn('Erro ao salvar registro de compra persistente:', err);
+    reportError('Falha ao Registrar Compra Localmente', err, `savePurchasedProcurementRecord: ${record.name}`);
   }
 };
 
@@ -2486,8 +2518,7 @@ export const savePurchasedProcurementRecordsBatch = (records: ProcurementPurchas
     }
 
     if (hasChanges) {
-      localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(map));
-      syncAppSyncKeyToCloud('procurement_purchases_v1', map);
+      persistProcurementPurchasesMap(map);
     }
   } catch (err) {
     console.warn('Erro ao salvar lote de compras persistentes:', err);
@@ -2510,9 +2541,21 @@ export const findPurchasedProcurementRecord = (
   const normName = opts.name ? normalizeSearchText(opts.name) : '';
   const cleanName = opts.name?.trim().toLowerCase();
 
-  // 1. Para itens fracionados em lote (_split_), a busca é estritamente pelo ID do lote para não colidir com o lote irmão
+  // 1. Para itens fracionados em lote (_split_), busca pelo ID exato do lote e, em fallback, por sufixo + proposta + nome
   if (opts.itemId && opts.itemId.includes('_split_')) {
-    return map[opts.itemId];
+    if (map[opts.itemId]) return map[opts.itemId];
+    const splitMatch = opts.itemId.match(/(_split_\d+)$/);
+    if (splitMatch && (codeUpper || opts.quoteId) && normName) {
+      const suffix = splitMatch[1];
+      const fallbackSplit = Object.values(map).find(r => {
+        if (!r || !r.itemId || !r.itemId.endsWith(suffix)) return false;
+        const rCode = r.quoteCode?.trim().toUpperCase();
+        const sameQuote = (codeUpper && rCode === codeUpper) || (opts.quoteId && r.quoteId === opts.quoteId);
+        return sameQuote && r.name && normalizeSearchText(r.name) === normName;
+      });
+      if (fallbackSplit) return fallbackSplit;
+    }
+    return undefined;
   }
 
   // 2. Busca direta por itemId
@@ -2663,6 +2706,10 @@ export interface ProcurementSplitPart {
 export interface ProcurementSplitConfig {
   originalItemId: string; // id do item base
   originalQuantity: number;
+  quoteId?: string;
+  quoteCode?: string;
+  itemNumber?: number;
+  itemName?: string;
   totalCostPrice?: number;
   totalSellingPrice?: number;
   parts: ProcurementSplitPart[];
@@ -2689,6 +2736,10 @@ export const saveProcurementSplit = (
     part1Revenue?: number;
     part2Cost?: number;
     part2Revenue?: number;
+    quoteId?: string;
+    quoteCode?: string;
+    itemNumber?: number;
+    itemName?: string;
   },
   targetPartId?: string
 ): boolean => {
@@ -2746,12 +2797,20 @@ export const saveProcurementSplit = (
 
       current[originalItemId] = {
         ...existing,
+        quoteId: existing.quoteId || customPartsData?.quoteId,
+        quoteCode: existing.quoteCode || customPartsData?.quoteCode,
+        itemNumber: existing.itemNumber ?? customPartsData?.itemNumber,
+        itemName: existing.itemName || customPartsData?.itemName,
         parts: updatedParts
       };
     } else {
       current[originalItemId] = {
         originalItemId,
         originalQuantity,
+        quoteId: customPartsData?.quoteId,
+        quoteCode: customPartsData?.quoteCode,
+        itemNumber: customPartsData?.itemNumber,
+        itemName: customPartsData?.itemName,
         parts: [
           {
             id: `${originalItemId}_split_1`,
@@ -3818,7 +3877,11 @@ function syncAppSyncKeyToCloud(key: string, value: any): void {
   appSyncCloudTimers[key] = setTimeout(() => {
     import('../services/supabase')
       .then(({ saveAppSyncStateToSupabase }) => saveAppSyncStateToSupabase(key, value))
-      .catch(() => {});
+      .catch((err) => {
+        if (key === 'procurement_purchases_v1' || key === 'procurement_splits_v1') {
+          reportError('Falha ao Sincronizar Compras na Nuvem', err, `syncAppSyncKeyToCloud - ${key}`);
+        }
+      });
   }, 350);
 }
 
@@ -3853,14 +3916,21 @@ export const applyRemoteAppSyncState = (remoteState: Record<string, any> | null 
     }
     if (remoteState.procurement_purchases_v1 && typeof remoteState.procurement_purchases_v1 === 'object') {
       const local = getPurchasedProcurementRecords();
-      const merged: Record<string, ProcurementPurchaseRecord> = { ...remoteState.procurement_purchases_v1 };
+      const merged: Record<string, ProcurementPurchaseRecord> = {};
+      Object.entries(remoteState.procurement_purchases_v1 as Record<string, ProcurementPurchaseRecord>).forEach(([k, r]) => {
+        if (r) merged[k] = sanitizePurchaseRecordForStorage(r);
+      });
       Object.entries(local).forEach(([k, locRec]) => {
         const remRec = merged[k];
         if (!remRec || locRec?.purchaseStatus === 'purchased' || locRec?.purchaseStatus === 'delivered' || remRec?.purchaseStatus !== 'purchased') {
-          merged[k] = locRec;
+          merged[k] = sanitizePurchaseRecordForStorage(locRec);
         }
       });
-      localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(merged));
+      inMemoryProcurementPurchases = merged;
+      try {
+        localStorage.setItem(PROCUREMENT_PURCHASES_KEY, JSON.stringify(merged));
+      } catch { /* fallback em memória já atualizado */ }
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('infodesk_procurement_purchases_changed'));
     }
     if (remoteState.product_dollar_meta_v1 && typeof remoteState.product_dollar_meta_v1 === 'object') {
       const raw = localStorage.getItem(PRODUCT_DOLLAR_META_KEY);
