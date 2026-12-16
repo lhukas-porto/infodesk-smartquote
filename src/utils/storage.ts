@@ -226,7 +226,13 @@ export const pruneLocalStorage = (): void => {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('infodesk_backup_items_') || k.startsWith('infodesk_price_cache_'))) {
+      if (
+        k &&
+        (k.startsWith('infodesk_backup_items_') ||
+          k.startsWith('infodesk_price_cache_') ||
+          k === 'infodesk_product_images_cache_v1' ||
+          k === 'infodesk_emails')
+      ) {
         keysToRemove.push(k);
       }
     }
@@ -1337,63 +1343,69 @@ export const saveQuotes = (quotes: Quote[]): void => {
           };
         })
       }));
+    // Indexa imediatamente todas as compras realizadas em LOTE único (independente do localStorage de quotes)
+    const purchasedRecords: ProcurementPurchaseRecord[] = [];
+    normalized.forEach(q => {
+      (q.items || []).forEach(it => {
+        if (it.purchaseStatus === 'purchased' || it.purchaseStatus === 'delivered') {
+          purchasedRecords.push({
+            itemId: it.id,
+            itemNumber: it.itemNumber,
+            quoteId: q.id,
+            quoteCode: q.code,
+            productId: it.productId,
+            clientOrderNumber: it.clientOrderNumber || q.clientOrderNumber,
+            imageUrl: it.imageUrl,
+            name: it.name,
+            purchaseStatus: it.purchaseStatus,
+            actualCostPrice: it.actualCostPrice,
+            actualUnitCostPrice: it.actualUnitCostPrice,
+            actualPurchaseUrl: it.actualPurchaseUrl,
+            actualSupplier: it.actualSupplier,
+            supplier: it.supplier,
+            quotedSupplier: it.quotedSupplier,
+            actualShippingCost: it.actualShippingCost,
+            shippingPending: it.shippingPending,
+            paymentMethod: it.paymentMethod,
+            purchasedAt: it.purchasedAt,
+            purchaseNotes: it.purchaseNotes,
+            actualTaxPercent: it.actualTaxPercent
+          });
+        }
+      });
+    });
+    if (purchasedRecords.length > 0) {
+      savePurchasedProcurementRecordsBatch(purchasedRecords);
+    }
+
     try {
       localStorage.setItem(QUOTES_KEY, JSON.stringify(normalized));
-      // Indexa imediatamente todas as compras realizadas em LOTE único de alto desempenho
-      const purchasedRecords: ProcurementPurchaseRecord[] = [];
-      normalized.forEach(q => {
-        (q.items || []).forEach(it => {
-          if (it.purchaseStatus === 'purchased' || it.purchaseStatus === 'delivered') {
-            purchasedRecords.push({
-              itemId: it.id,
-              itemNumber: it.itemNumber,
-              quoteId: q.id,
-              quoteCode: q.code,
-              productId: it.productId,
-              clientOrderNumber: it.clientOrderNumber || q.clientOrderNumber,
-              imageUrl: it.imageUrl,
-              name: it.name,
-              purchaseStatus: it.purchaseStatus,
-              actualCostPrice: it.actualCostPrice,
-              actualUnitCostPrice: it.actualUnitCostPrice,
-              actualPurchaseUrl: it.actualPurchaseUrl,
-              actualSupplier: it.actualSupplier,
-              supplier: it.supplier,
-              quotedSupplier: it.quotedSupplier,
-              actualShippingCost: it.actualShippingCost,
-              shippingPending: it.shippingPending,
-              paymentMethod: it.paymentMethod,
-              purchasedAt: it.purchasedAt,
-              purchaseNotes: it.purchaseNotes,
-              actualTaxPercent: it.actualTaxPercent
-            });
-          }
-        });
-      });
-      if (purchasedRecords.length > 0) {
-        savePurchasedProcurementRecordsBatch(purchasedRecords);
-      }
     } catch (quotaErr) {
       console.warn('Quota excedida ao salvar propostas. Executando limpeza automática...', quotaErr);
       pruneLocalStorage();
       try { localStorage.removeItem(EMAILS_KEY); } catch {}
       try {
         localStorage.setItem(QUOTES_KEY, JSON.stringify(normalized));
-      } catch (retryErr) {
-        console.warn('Não foi possível persistir todas as propostas no localStorage, tentando versão sem fotos base64:', retryErr);
+      } catch {
+        const lightweightQuotes = normalized.map(q => ({
+          ...q,
+          items: (q.items || []).map(it => ({
+            ...it,
+            imageUrl: (it.imageUrl && it.imageUrl.startsWith('data:')) ? '' : it.imageUrl
+          }))
+        }));
         try {
-          const lightweightQuotes = normalized.map(q => ({
-            ...q,
-            items: (q.items || []).map(it => ({
-              ...it,
-              imageUrl: (it.imageUrl && it.imageUrl.startsWith('data:') && it.imageUrl.length > 5000) ? '' : it.imageUrl
-            }))
-          }));
           localStorage.setItem(QUOTES_KEY, JSON.stringify(lightweightQuotes));
-        } catch (finalErr) {
-          console.error('Falha crítica ao persistir propostas no localStorage:', finalErr);
-          if (typeof window !== 'undefined') {
-            reportError('Armazenamento local cheio ao salvar propostas', finalErr, 'storage - saveQuotes');
+        } catch {
+          // Último recurso: mantém os itens completos das 100 propostas mais recentes no cache local (o Supabase mantém todas)
+          const compactQuotes = lightweightQuotes.map((q, idx) => (idx < 100 ? q : { ...q, items: [] }));
+          try {
+            localStorage.setItem(QUOTES_KEY, JSON.stringify(compactQuotes));
+          } catch (finalErr) {
+            console.error('Falha crítica ao persistir propostas no localStorage:', finalErr);
+            if (typeof window !== 'undefined') {
+              reportError('Armazenamento local cheio ao salvar propostas', finalErr, 'storage - saveQuotes');
+            }
           }
         }
       }
