@@ -1607,44 +1607,44 @@ export function inferOfficialCategoryFromProduct(
   currentCategory?: string
 ): OfficialCategory {
   const combined = normalizeSearchText(`${name || ''} ${description || ''}`);
-  const hasAny = (keywords: string[]) => keywords.some(kw => combined.includes(kw));
+  const titleOnly = normalizeSearchText(name || '');
 
-  // 1. Eletrodomésticos, Refrigeração & Copa (prioridade alta para utensílios de copa/cozinha)
+  // Match por palavra/expressão inteira (evita falsos positivos como 'racao' em 'configuracao'/'geracao' ou 'gato' em 'obrigatorio')
+  const hasWordIn = (text: string, keywords: string[]): boolean => {
+    if (!text) return false;
+    return keywords.some(kw => {
+      const escaped = kw.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+      return re.test(text);
+    });
+  };
+  const hasAny = (keywords: string[]) => hasWordIn(titleOnly, keywords) || hasWordIn(combined, keywords);
+
+  // 1. Redes, Conectividade & Telefonia (alta prioridade para telefonia/redes antes de termos genéricos)
   if (hasAny([
-    'acucareiro', 'abridor de lata', 'abridor', 'acendedor', 'travessa', 'boleira', 'suqueira',
-    'cumbuca', 'taca ', 'taca de', 'xicara', 'talher', 'garrafa termica', 'chaleira', 'cafeteira',
-    'geladeira', 'frigobar', 'adega', 'cervejeira', 'cooktop', 'microondas', 'micro-ondas',
-    'purificador', 'bebedouro', 'organizador de pia', 'porta guardanapo', 'jarra', 'copo ',
-    'prato ', 'tigela', 'frigideira', 'panela', 'cacarola', 'wolff', 'nadir', 'germer', 'chuveiro'
-  ])) {
-    return 'Eletrodomésticos, Refrigeração & Copa';
-  }
-
-  // 2. Pet Shop & Veterinária
-  if (hasAny(['racao', 'royal canin', 'veterinari', 'caminha pet', 'coleira', 'petisco', 'cachorro', 'gato'])) {
-    return 'Pet Shop & Veterinária';
-  }
-
-  // 3. Limpeza, Higiene & Descartáveis
-  if (hasAny([
-    'alcool 70', 'alcool em gel', 'desinfetante', 'detergente', 'papel toalha', 'papel higienico',
-    'sabonete', 'dispenser', 'borrifador', 'estopa', 'assento sanitario', 'odorizador', 'sanitario',
-    'vassoura', 'rodo ', 'esponja', 'saco de lixo', 'luva descartavel', 'descartavel'
-  ])) {
-    return 'Limpeza, Higiene & Descartáveis';
-  }
-
-  // 4. Redes, Conectividade & Telefonia
-  if (hasAny([
-    'access point', 'roteador', 'router', 'unifi', 'ubiquiti', 'deco x', 'tp-link', 'mikrotik',
-    'starlink', 'furukawa', 'patch cord', 'keystone', 'rj45', 'rj-45', 'bluetooth', 'wi-fi', 'wifi',
-    'ethernet', 'fibra optica', 'telefone ip', 'lantronix', 'servidor de dispositivo', 'switch ',
-    'cabo de rede', 'cat5e', 'cat6', 'repetidor'
+    'access point', 'roteador', 'router', 'unifi', 'ubiquiti', 'deco x50', 'tp-link', 'mikrotik',
+    'starlink', 'furukawa', 'patch cord', 'patch panel', 'keystone', 'rj45', 'rj-45', 'bluetooth',
+    'wi-fi', 'wifi', 'ethernet', 'fibra optica', 'telefone ip', 'lantronix', 'servidor de dispositivo',
+    'switch', 'cabo de rede', 'cat5e', 'cat6', 'cat6a', 'repetidor wi-fi', 'smartphone', 'celular',
+    'iphone', 'moto g06', 'moto g17', 'galaxy a07', 'galaxy a17', 'redmi'
   ])) {
     return 'Redes, Conectividade & Telefonia';
   }
 
-  // 5. Áudio, Vídeo & Apresentação (antes de Elétrica/Informática para capturar HDMI/DisplayPort/Webcam/Microfone)
+  // 2. Informática, Hardware & Periféricos
+  if (hasAny([
+    'notebook', 'laptop', 'macbook', 'ultrabook', 'chromebook', 'computador', 'desktop',
+    'mini pc', 'workstation', 'servidor rack', 'tablet', 'galaxy tab', 'ipad',
+    'ssd', 'nvme', 'hd externo', 'pendrive', 'pen drive', 'teclado', 'mouse', 'mousepad',
+    'processador', 'memoria ram', 'ddr4', 'ddr5', 'placa mae', 'placa de video',
+    'pelicula para tablet', 'capa para tablet', 'suporte para notebook', 'suporte notebook',
+    'hub usb', 'dock station', 'docking', 'gabinete', 'water cooler', 'fonte atx',
+    'cabo usb', 'adaptador usb', 'usb-c', 'type-c', 'leitor de cartao', 'suporte articulado'
+  ])) {
+    return 'Informática, Hardware & Periféricos';
+  }
+
+  // 3. Áudio, Vídeo & Apresentação
   if (hasAny([
     'hdmi', 'displayport', 'vga', 'dvi', 'webcam', 'microfone', 'headset', 'caixa de som',
     'projetor', 'gimbal', 'softbox', 'ring light', 'mesa de som', 'amplificador', 'hollyland', 'roland'
@@ -1652,50 +1652,77 @@ export function inferOfficialCategoryFromProduct(
     return 'Áudio, Vídeo & Apresentação';
   }
 
-  // 6. Monitores, Displays & TVs
-  if (hasAny(['monitor ', 'smart tv', 'televisor', 'tela de projecao', 'antena hdtv', 'suporte de tv', 'painel led tv'])) {
+  // 4. Monitores, Displays & TVs
+  if (hasAny(['monitor', 'smart tv', 'televisor', 'tela de projecao', 'antena hdtv', 'suporte de tv', 'painel led'])) {
     return 'Monitores, Displays & TVs';
   }
 
-  // 7. Energia, Nobreaks & Baterias
-  if (hasAny(['nobreak', 'no-break', 'estabilizador', 'bateria ', 'pilha ', 'carregador de pilha', 'testador de pilha', 'inversor'])) {
+  // 5. Energia, Nobreaks & Baterias
+  if (hasAny(['nobreak', 'no-break', 'estabilizador', 'bateria', 'pilha', 'pilhas', 'carregador de pilha', 'testador de pilha', 'inversor', 'filtro de linha'])) {
     return 'Energia, Nobreaks & Baterias';
   }
 
-  // 8. Impressão & Automação Comercial
+  // 6. Impressão & Automação Comercial (inclui impressoras 3D/térmicas/etiquetas)
   if (hasAny([
-    'impressora', 'toner', 'cartucho', 'rotulador', 'etiqueta termica', 'leitor de codigo',
-    'codigo de barras', 'laminadora', 'plastificadora', 'pager', 'zebra', 'elgin', 'bematech'
+    'impressora', 'impressora 3d', 'bambu lab', 'creality', 'toner', 'cartucho', 'rotulador',
+    'etiqueta termica', 'leitor de codigo', 'codigo de barras', 'laminadora', 'plastificadora',
+    'pager', 'zebra', 'elgin', 'bematech'
   ])) {
     return 'Impressão & Automação Comercial';
   }
 
-  // 9. Elétrica & Iluminação Tática
+  // 7. Eletrodomésticos, Refrigeração & Copa
+  if (hasAny([
+    'acucareiro', 'abridor de lata', 'abridor', 'acendedor', 'travessa', 'boleira', 'suqueira',
+    'cumbuca', 'taca', 'tacas', 'xicara', 'xicaras', 'talher', 'talheres', 'garrafa termica',
+    'chaleira', 'cafeteira', 'geladeira', 'frigobar', 'adega', 'cervejeira', 'cooktop',
+    'microondas', 'micro-ondas', 'purificador', 'bebedouro', 'organizador de pia',
+    'porta guardanapo', 'jarra', 'copo', 'copos', 'prato', 'pratos', 'tigela',
+    'frigideira', 'panela', 'cacarola', 'wolff', 'nadir', 'germer', 'chuveiro'
+  ])) {
+    return 'Eletrodomésticos, Refrigeração & Copa';
+  }
+
+  // 8. Pet Shop & Veterinária (apenas palavras inteiras reais de pet/veterinária)
+  if (hasAny(['racao', 'racoes', 'royal canin', 'veterinario', 'veterinaria', 'caminha pet', 'coleira', 'petisco', 'cachorro', 'gato', 'gatos'])) {
+    return 'Pet Shop & Veterinária';
+  }
+
+  // 9. Limpeza, Higiene & Descartáveis
+  if (hasAny([
+    'alcool 70', 'alcool em gel', 'desinfetante', 'detergente', 'papel toalha', 'papel higienico',
+    'sabonete', 'dispenser', 'borrifador', 'estopa', 'assento sanitario', 'odorizador',
+    'vassoura', 'rodo', 'esponja', 'saco de lixo', 'luva descartavel', 'descartavel', 'descartaveis'
+  ])) {
+    return 'Limpeza, Higiene & Descartáveis';
+  }
+
+  // 10. Elétrica & Iluminação Tática
   if (hasAny([
     'abracadeira', 'hellerman', 'hellermanntyton', 'acionador de emergencia', 'alarme de incendio',
-    'eletroduto', 'disjuntor', 'cabo flexivel', 'corfio', 'caixa de luz', 'tomada ', 'interruptor',
-    'lanterna tatica', 'lampada', 'haste de aterramento', 'conector cabo', 'refletor', 'reator'
+    'eletroduto', 'disjuntor', 'cabo flexivel', 'corfio', 'caixa de luz', 'tomada', 'interruptor',
+    'lanterna tatica', 'lampada', 'haste de aterramento', 'conector cabo-haste', 'refletor', 'reator'
   ])) {
     return 'Elétrica & Iluminação Tática';
   }
 
-  // 10. Construção, Acabamento & Marcenaria
+  // 11. Construção, Acabamento & Marcenaria
   if (hasAny([
-    'cimento', 'areia ', 'massa pva', 'massa acrilica', 'tinta parede', 'gesso', 'piso vinilico',
-    'rodape', 'mdf', 'parafuso', 'bucha', 'fechadura', 'dobradica', 'rejunte', 'tinta acrilica parede'
+    'cimento', 'areia', 'massa pva', 'massa acrilica', 'tinta parede', 'gesso', 'piso vinilico',
+    'rodape', 'mdf', 'parafuso', 'parafusos', 'bucha', 'buchas', 'fechadura', 'dobradica', 'rejunte'
   ])) {
     return 'Construção, Acabamento & Marcenaria';
   }
 
-  // 11. Ferramentas & Instrumentos de Medição
+  // 12. Ferramentas & Instrumentos de Medição
   if (hasAny([
-    'alicate', 'chave combinada', 'chave de fenda', 'serra ', 'parafusadeira', 'furadeira',
-    'trena', 'termometro', 'paquimetro', 'multimetro', 'carrinho de transporte', 'calibracao rbc', 'escada '
+    'alicate', 'chave combinada', 'chave de fenda', 'serra', 'parafusadeira', 'furadeira',
+    'trena', 'termometro', 'paquimetro', 'multimetro', 'carrinho de transporte', 'calibracao rbc', 'escada'
   ])) {
     return 'Ferramentas & Instrumentos de Medição';
   }
 
-  // 12. Equipamentos & Insumos Industriais
+  // 13. Equipamentos & Insumos Industriais
   if (hasAny([
     'nordson', 'seringa industrial', 'agulha dosadora', 'ponta dosadora', 'lente de laser',
     'laser co2', 'filamento 3d', 'valvula', 'manometro', 'compressor'
@@ -1703,24 +1730,12 @@ export function inferOfficialCategoryFromProduct(
     return 'Equipamentos & Insumos Industriais';
   }
 
-  // 13. Papelaria, Artes & Material de Escritório
+  // 14. Papelaria, Artes & Material de Escritório
   if (hasAny([
-    'caneta', 'lapis', 'caderno', 'giz ', 'tinta artistica', 'tela de pintura', 'pincel',
-    'prancheta', 'binder', 'clipe', 'grampeador', 'pasta catalogo', 'livro:', 'livro '
+    'caneta', 'lapis', 'caderno', 'giz', 'tinta artistica', 'tela de pintura', 'pincel',
+    'prancheta', 'binder', 'clipe', 'clipes', 'grampeador', 'pasta catalogo', 'livro'
   ])) {
     return 'Papelaria, Artes & Material de Escritório';
-  }
-
-  // 14. Informática, Hardware & Periféricos (apenas quando realmente for informática/hardware)
-  if (hasAny([
-    'ssd', 'pendrive', 'pen drive', 'teclado', 'mouse', 'tablet', 'galaxy tab', 'notebook',
-    'computador', 'desktop', 'processador', 'memoria ram', 'placa mae', 'placa de video',
-    'pelicula', 'capa para tablet', 'suporte para notebook', 'suporte notebook', 'hub usb',
-    'hd externo', 'nvme', 'dock station', 'docking', 'gabinete', 'cooler', 'water cooler',
-    'fonte atx', 'mini pc', 'workstation', 'cabo usb', 'adaptador usb', 'usb-c', 'type-c',
-    'ddr4', 'ddr5', 'leitor de cartao', 'suporte articulado', 'pad mouse', 'mousepad'
-  ])) {
-    return 'Informática, Hardware & Periféricos';
   }
 
   // 15. NCM como apoio caso nenhum termo específico tenha casado
